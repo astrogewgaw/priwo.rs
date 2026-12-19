@@ -28,6 +28,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
+      # Keep test files byte-identical on Windows: no CRLF conversion.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       # The test files live in the Python priwo repository.
       - uses: actions/checkout@v5

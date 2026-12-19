@@ -167,3 +167,28 @@ fn bestprof_long_profiles_and_errors() {
     let bad = raw.replace("######", "");
     assert!(Bestprof::parse(&bad).is_err());
 }
+
+#[test]
+fn crlf_text_files_round_trip() {
+    for name in ["test.inf", "test_xray.inf", "test_radio_breaks.inf"] {
+        let crlf = fs::read_to_string(data(name))
+            .unwrap()
+            .replace('\n', "\r\n");
+        let inf = Inf::parse(&crlf).unwrap();
+        assert!(inf.crlf);
+        assert_eq!(inf.to_text().unwrap(), crlf, "{name}");
+        assert_eq!(
+            inf,
+            Inf::read(data(name))
+                .map(|i| Inf { crlf: true, ..i })
+                .unwrap()
+        );
+    }
+    let crlf = fs::read_to_string(data("test.bestprof"))
+        .unwrap()
+        .replace('\n', "\r\n");
+    let bp = Bestprof::parse(&crlf).unwrap();
+    assert!(bp.crlf);
+    assert_eq!(bp.to_text(), crlf);
+    assert_eq!(bp.get("Candidate"), Some("PSR_1646-2142"));
+}

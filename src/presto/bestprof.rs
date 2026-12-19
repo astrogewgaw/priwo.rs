@@ -37,6 +37,9 @@ pub struct Bestprof {
     pub header: Vec<Entry>,
     /// The profile, one value per bin.
     pub profile: Array1<f64>,
+    /// Whether lines end in `\r\n` rather than `\n`. Set when reading a
+    /// file that uses them.
+    pub crlf: bool,
 }
 
 fn first_number(s: &str) -> Option<f64> {
@@ -46,6 +49,8 @@ fn first_number(s: &str) -> Option<f64> {
 impl Bestprof {
     /// Parse a `.bestprof` file.
     pub fn parse(text: &str) -> Result<Self> {
+        let crlf = text.contains("\r\n");
+        let text = &text.replace("\r\n", "\n");
         let mut header = Vec::new();
         let mut lines = text.lines().enumerate();
         let mut ruled = false;
@@ -106,6 +111,7 @@ impl Bestprof {
         Ok(Bestprof {
             header,
             profile: Array1::from(profile),
+            crlf,
         })
     }
 
@@ -131,7 +137,11 @@ impl Bestprof {
         for (i, v) in self.profile.iter().enumerate() {
             let _ = writeln!(s, "{i:4}  {}", cfmt::g(*v, 7));
         }
-        s
+        if self.crlf {
+            s.replace('\n', "\r\n")
+        } else {
+            s
+        }
     }
 
     /// Encode the file.

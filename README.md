@@ -172,4 +172,4 @@ byte-exact round-trip of it.
 [issues-badge]: https://img.shields.io/github/issues/astrogewgaw/priwo.rs?style=for-the-badge
 [license-badge]: https://img.shields.io/github/license/astrogewgaw/priwo.rs?style=for-the-badge
 [gitmoji-badge]: https://img.shields.io/badge/gitmoji-%20😜%20😍-FFDD67.svg?style=for-the-badge
-[tests-badge]: https://img.shields.io/github/actions/workflow/status/astrogewgaw/priwo.rs/ci.yml?branch=main&style=for-the-badge
+[tests-badge]: https://img.shields.io/github/actions/workflow/status/astrogewgaw/priwo.rs/ci.yml?branch=main&label=tests&style=for-the-badge

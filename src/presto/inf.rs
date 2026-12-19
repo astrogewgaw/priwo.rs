@@ -110,6 +110,9 @@ pub struct Inf {
     /// Whether to write the pre-2014 labels `(1=yes, 0=no)` and `(Mhz)`.
     /// Set when reading a file that uses them.
     pub legacy_labels: bool,
+    /// Whether lines end in `\r\n` rather than `\n`. Set when reading a
+    /// file that uses them.
+    pub crlf: bool,
 }
 
 /// A line split into its label and value.
@@ -154,6 +157,8 @@ fn modern(label: &str) -> (String, bool) {
 impl Inf {
     /// Parse an `.inf` file.
     pub fn parse(text: &str) -> Result<Self> {
+        let crlf = text.contains("\r\n");
+        let text = &text.replace("\r\n", "\n");
         let (head, notes) = match text.find(&format!(" {NOTES}")) {
             Some(i) => (&text[..i], &text[i..]),
             None => {
@@ -178,6 +183,7 @@ impl Inf {
             analyst: String::new(),
             notes: String::new(),
             legacy_labels: false,
+            crlf,
         };
         let mut seen_mjd = false;
         let mut band: Option<String> = None;
@@ -403,7 +409,11 @@ impl Inf {
         }
         line("Data analyzed by", &self.analyst);
         let _ = write!(s, " {NOTES}\n    {}\n\n", self.notes);
-        Ok(s)
+        Ok(if self.crlf {
+            s.replace('\n', "\r\n")
+        } else {
+            s
+        })
     }
 
     /// Encode the file.
