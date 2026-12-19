@@ -101,7 +101,9 @@ impl Fft {
             return Err(Error::Truncated(".fft data: odd number of floats".into()));
         }
         let data: Array1<Complex32> = raw
-            .as_chunks::<2>().0.iter()
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| Complex32::new(c[0], c[1]))
             .collect();
         if data.len() as u64 != inf.nsamples / 2 {

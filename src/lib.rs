@@ -13,6 +13,7 @@
 #![warn(missing_docs)]
 
 mod cfmt;
+mod text;
 
 pub mod array;
 pub mod bits;
@@ -21,8 +22,10 @@ pub mod io;
 pub mod mjd;
 pub mod presto;
 pub mod sigproc;
+pub mod timing;
 
 pub use array::{DType, DynArray1, DynArray2};
 pub use error::{Error, Result};
 pub use io::Endian;
 pub use mjd::Mjd;
+pub use text::LineStyle;

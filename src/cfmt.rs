@@ -35,15 +35,6 @@ pub(crate) fn e(v: f64, prec: usize) -> String {
     format!("{m}{}", c_exp(x, 'e'))
 }
 
-/// Fortran-style `D` exponent with `prec` digits: `-1.234567890123456789D-05`.
-pub(crate) fn fortran_d(v: f64, prec: usize) -> String {
-    if let Some(s) = special(v) {
-        return s;
-    }
-    let (m, x) = rust_e(v, prec);
-    format!("{m}{}", c_exp(x, 'D'))
-}
-
 fn strip_zeros(s: &str) -> &str {
     if s.contains('.') {
         s.trim_end_matches('0').trim_end_matches('.')
@@ -87,7 +78,6 @@ mod tests {
         assert_eq!(g(1.0e100, 3), "1e+100");
         assert_eq!(e(1234.5, 3), "1.234e+03");
         assert_eq!(e(-0.00012, 2), "-1.20e-04");
-        assert_eq!(fortran_d(-1.5e-5, 4), "-1.5000D-05");
         assert_eq!(g(9.9999999, 3), "10");
     }
 }
