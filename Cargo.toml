@@ -1,17 +1,25 @@
 [package]
 name = "priwo"
-edition = "2021"
 version = "0.1.0"
+edition = "2024"
+license = "MIT"
+readme = "README.md"
 authors = ["Ujjwal Panda <ujjwalpanda97@gmail.com>"]
 homepage = "https://github.com/astrogewgaw/priwo.rs"
 repository = "https://github.com/astrogewgaw/priwo.rs"
-description = "I/O for common pulsar data formats, in Rust."
+description = "I/O for common pulsar/FRB data formats, in Rust."
+keywords = ["pulsar", "astronomy", "sigproc", "presto", "tempo"]
+categories = ["science", "parser-implementations"]
 
-[lib]
-name = "priwo"
-crate-type = ["lib"]
+[features]
+default = []
+psrfits = ["dep:fitsio"]
 
 [dependencies]
-nom = { version = "7.1.3" }
-ndarray = { version = "0.15.6" }
-thiserror = { version = "1.0.47" }
+ndarray = "0.17"
+num-complex = "0.4"
+thiserror = "2"
+fitsio = { version = "0.21", optional = true }
+
+[dev-dependencies]
+tempfile = "3"
