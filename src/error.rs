@@ -78,5 +78,5 @@ impl Error {
     }
 }
 
-/// `Result` with priwo's [`Error`].
+/// `Result` with priwo's [`Error`](enum@Error).
 pub type Result<T> = std::result::Result<T, Error>;
