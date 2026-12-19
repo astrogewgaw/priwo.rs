@@ -1,15 +1,11 @@
-use std::fs;
-use std::path::PathBuf;
+mod common;
 
+use std::fs;
+
+use common::data;
 use ndarray::{Array1, Array2};
 use priwo::sigproc::{Filterbank, SigprocHeader, TimeSeries};
 use priwo::{DType, DynArray1, DynArray2, Endian, Error};
-
-fn data(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/data")
-        .join(name)
-}
 
 #[test]
 fn filterbanks_round_trip() {

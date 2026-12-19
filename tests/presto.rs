@@ -1,0 +1,169 @@
+mod common;
+
+use std::fs;
+
+use common::data;
+use priwo::presto::{Band, Bestprof, Dat, Fft, Inf, Pfd};
+use priwo::{Endian, Error};
+
+#[test]
+fn inf_round_trip() {
+    for name in [
+        "test.inf",
+        "test_radio.inf",
+        "test_radio_breaks.inf",
+        "test_xray.inf",
+    ] {
+        let raw = fs::read_to_string(data(name)).unwrap();
+        let inf = Inf::parse(&raw).unwrap();
+        assert_eq!(inf.to_text().unwrap(), raw, "{name}");
+    }
+}
+
+#[test]
+fn inf_values() {
+    let inf = Inf::read(data("test.inf")).unwrap();
+    assert_eq!(inf.telescope, "GBT");
+    assert_eq!(inf.mjd().format(15), "59313.309837974340741");
+    assert_eq!(inf.nsamples, 131072);
+    assert!(!inf.barycentered && inf.onoff.is_empty());
+    let Some(Band::Radio { nchan, dm, .. }) = inf.band else {
+        panic!()
+    };
+    assert_eq!((nchan, dm), (256, 112.3802));
+    assert!(inf.notes.starts_with("Project ID unset"));
+
+    let brk = Inf::read(data("test_radio_breaks.inf")).unwrap();
+    assert_eq!(brk.onoff, [(0, 14), (15, 15)]);
+    assert!(brk.barycentered);
+
+    let x = Inf::read(data("test_xray.inf")).unwrap();
+    assert!(x.legacy_labels);
+    assert!(matches!(x.band, Some(Band::HighEnergy { energy, .. }) if energy == 1.0));
+}
+
+#[test]
+fn inf_errors() {
+    let raw = fs::read_to_string(data("test.inf")).unwrap();
+    let bad = raw.replace("Number of channels    ", "Number of chanels     ");
+    assert!(matches!(
+        Inf::parse(&bad),
+        Err(Error::Parse { .. }) | Err(Error::Missing(_))
+    ));
+    let bad = raw.replace(" Any additional notes:", "");
+    assert!(matches!(Inf::parse(&bad), Err(Error::Missing(_))));
+    let bad = raw.replace("=  112.3802", "=  lots");
+    assert!(matches!(Inf::parse(&bad), Err(Error::Parse { .. })));
+}
+
+#[test]
+fn dat_and_fft_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let dat = Dat::read(data("test.dat")).unwrap();
+    assert_eq!(dat.data.len(), 131072);
+    let out = dir.path().join("x.dat");
+    dat.write(&out).unwrap();
+    assert_eq!(fs::read(&out).unwrap(), fs::read(data("test.dat")).unwrap());
+    assert_eq!(
+        fs::read(dir.path().join("x.inf")).unwrap(),
+        fs::read(data("test.inf")).unwrap()
+    );
+
+    let fft = Fft::read(data("test.fft")).unwrap();
+    assert_eq!(fft.data.len(), 65536);
+    let out = dir.path().join("y.fft");
+    fft.write(&out).unwrap();
+    assert_eq!(fs::read(&out).unwrap(), fs::read(data("test.fft")).unwrap());
+}
+
+#[test]
+fn dat_size_mismatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut dat = Dat::read(data("test.dat")).unwrap();
+    dat.data = dat.data.slice(ndarray::s![..10]).to_owned();
+    let out = dir.path().join("x.dat");
+    assert!(matches!(dat.write(&out), Err(Error::Shape(_))));
+    assert!(!out.exists() && !dir.path().join("x.inf").exists());
+
+    let inf = Inf::read(data("test.inf")).unwrap();
+    assert!(Dat::from_bytes(inf, &[0u8; 7]).is_err());
+}
+
+#[test]
+fn pfd_round_trip() {
+    let raw = fs::read(data("test.pfd")).unwrap();
+    let pfd = Pfd::from_bytes(&raw).unwrap();
+    assert_eq!(pfd.to_bytes().unwrap(), raw);
+    assert_eq!(pfd.endian, Endian::Little);
+    assert_eq!(pfd.stats.dim(), (pfd.npart(), pfd.nsub(), 7));
+    assert!(pfd.fold.p1 > 0.0);
+    assert!((pfd.fold_p() * pfd.fold.p1 - 1.0).abs() < 1e-12);
+    // The stats hold the number of data points folded into each profile.
+    assert!(pfd.stats[[0, 0, 0]] > 0.0);
+}
+
+#[test]
+fn pfd_big_endian_and_errors() {
+    let mut pfd = Pfd::read(data("test.pfd")).unwrap();
+    pfd.endian = Endian::Big;
+    let be = pfd.to_bytes().unwrap();
+    let back = Pfd::from_bytes(&be).unwrap();
+    assert_eq!(back.endian, Endian::Big);
+    // Compare encodings: the stats contain NaNs, which never compare equal.
+    let mut le = back.clone();
+    le.endian = Endian::Little;
+    assert_eq!(le.to_bytes().unwrap(), fs::read(data("test.pfd")).unwrap());
+
+    let raw = fs::read(data("test.pfd")).unwrap();
+    assert!(matches!(
+        Pfd::from_bytes(&raw[..raw.len() - 8]),
+        Err(Error::Truncated(_))
+    ));
+
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("x.pfd");
+    pfd.ra = "00:00:00.000000000000".into();
+    assert!(matches!(pfd.write(&out), Err(Error::Value { .. })));
+    assert!(!out.exists());
+}
+
+#[test]
+fn bestprof_round_trip_and_values() {
+    let raw = fs::read_to_string(data("test.bestprof")).unwrap();
+    let bp = Bestprof::parse(&raw).unwrap();
+    assert_eq!(bp.to_text(), raw);
+    assert_eq!(bp.nbins(), 128);
+    assert_eq!(bp.number("Profile Bins"), Some(128.0));
+    assert_eq!(bp.number("Data Folded"), Some(263664000.0));
+    assert_eq!(bp.get("Prob(Noise)"), Some("0   (~112.9 sigma)"));
+    assert_eq!(
+        bp.header
+            .iter()
+            .find(|e| e.key == "Prob(Noise)")
+            .unwrap()
+            .sep,
+        '<'
+    );
+    assert_eq!(bp.number("P_bary (ms)"), None);
+    assert_eq!(
+        bp.with_error("P_topo (ms)"),
+        Some((5.85347537656615, 5.16e-08))
+    );
+    assert_eq!(bp.epoch_topo().unwrap().format(12), "58679.685665396297");
+    assert_eq!(bp.epoch_bary(), None);
+}
+
+#[test]
+fn bestprof_long_profiles_and_errors() {
+    let raw = fs::read_to_string(data("test.bestprof")).unwrap();
+    let mut bp = Bestprof::parse(&raw).unwrap();
+    bp.profile = ndarray::Array1::linspace(0.0, 1.0, 2048);
+    let back = Bestprof::parse(&bp.to_text()).unwrap();
+    assert_eq!(back.nbins(), 2048);
+
+    let bad = raw.replace("  64  ", "  65  ");
+    assert!(matches!(Bestprof::parse(&bad), Err(Error::Parse { .. })));
+    let bad = raw.replace("######", "");
+    assert!(Bestprof::parse(&bad).is_err());
+}

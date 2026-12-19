@@ -19,6 +19,7 @@ pub mod bits;
 pub mod error;
 pub mod io;
 pub mod mjd;
+pub mod presto;
 pub mod sigproc;
 
 pub use array::{DType, DynArray1, DynArray2};

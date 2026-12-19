@@ -46,7 +46,7 @@ pub fn unpack(packed: &[u8], nbits: u32, order: BitOrder) -> Result<Vec<u8>> {
 pub fn pack(samples: &[u8], nbits: u32, order: BitOrder) -> Result<Vec<u8>> {
     check_nbits(nbits)?;
     let per = (8 / nbits) as usize;
-    if samples.len() % per != 0 {
+    if !samples.len().is_multiple_of(per) {
         return Err(Error::Shape(format!(
             "{} samples of {nbits} bits do not fill whole bytes",
             samples.len()

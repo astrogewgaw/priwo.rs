@@ -65,7 +65,7 @@ impl_pod!(u8, i8, u16, i16, u32, i32, u64, i64, f32, f64);
 /// Decode a whole buffer of `T`s. Fails if the length is not a multiple of
 /// `T::SIZE`.
 pub(crate) fn decode_all<T: Pod>(b: &[u8], e: Endian, what: &str) -> Result<Vec<T>> {
-    if b.len() % T::SIZE != 0 {
+    if !b.len().is_multiple_of(T::SIZE) {
         return Err(Error::Truncated(format!(
             "{what}: {} bytes is not a whole number of {}-byte values",
             b.len(),
