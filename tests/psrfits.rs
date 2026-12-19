@@ -1,0 +1,251 @@
+use ndarray::Array4;
+use priwo::fits::{Card, FitsFile, Hdu, Header, Value};
+use priwo::psrfits::{PsrFits, SearchData};
+use priwo::{Error, Mjd};
+
+fn card(key: &str, v: impl Into<Value>) -> Card {
+    Card::new(key, &v.into(), None).unwrap()
+}
+
+/// Build a small PSRFITS file with a SUBINT table of the given columns.
+fn build(mode: &str, nsub: usize, cols: &[(&str, String)], extra: &[(&str, Value)]) -> PsrFits {
+    let primary = Header {
+        cards: vec![
+            card("SIMPLE", true),
+            card("BITPIX", 8i64),
+            card("NAXIS", 0i64),
+            card("EXTEND", true),
+            card("FITSTYPE", "PSRFITS"),
+            card("OBS_MODE", mode),
+            card("STT_IMJD", 58000i64),
+            card("STT_SMJD", 43200i64),
+            card("STT_OFFS", 0.25f64),
+            Card::from_text("HISTORY made by priwo's tests").unwrap(),
+        ],
+    };
+    let width = |f: &str| -> usize {
+        let i = f.find(|c: char| !c.is_ascii_digit()).unwrap();
+        let n: usize = if i == 0 { 1 } else { f[..i].parse().unwrap() };
+        n * match &f[i..] {
+            "B" => 1,
+            "I" => 2,
+            "E" => 4,
+            "D" => 8,
+            _ => unreachable!(),
+        }
+    };
+    let rowlen: usize = cols.iter().map(|(_, f)| width(f)).sum();
+    let mut sub = vec![
+        card("XTENSION", "BINTABLE"),
+        card("BITPIX", 8i64),
+        card("NAXIS", 2i64),
+        card("NAXIS1", rowlen as i64),
+        card("NAXIS2", nsub as i64),
+        card("PCOUNT", 0i64),
+        card("GCOUNT", 1i64),
+        card("TFIELDS", cols.len() as i64),
+    ];
+    for (i, (name, form)) in cols.iter().enumerate() {
+        sub.push(card(&format!("TTYPE{}", i + 1), *name));
+        sub.push(card(&format!("TFORM{}", i + 1), form.as_str()));
+    }
+    sub.push(card("EXTNAME", "SUBINT"));
+    for (k, v) in extra {
+        sub.push(card(k, v.clone()));
+    }
+    let fits = FitsFile {
+        hdus: vec![
+            Hdu {
+                header: primary,
+                data: vec![],
+            },
+            Hdu {
+                header: Header { cards: sub },
+                data: vec![0; rowlen * nsub],
+            },
+        ],
+        trailing: vec![],
+    };
+    PsrFits::new(fits).unwrap()
+}
+
+fn search(nbits: usize) -> PsrFits {
+    let (nsub, nsblk, npol, nchan) = (3, 8, 2, 4);
+    let ty = match nbits {
+        16 => "I",
+        32 => "E",
+        _ => "B",
+    };
+    let n = nsblk * npol * nchan;
+    let repeat = if nbits < 8 { n * nbits / 8 } else { n };
+    build(
+        "SEARCH",
+        nsub,
+        &[
+            ("TSUBINT", "1D".into()),
+            ("OFFS_SUB", "1D".into()),
+            ("DAT_FREQ", format!("{nchan}D")),
+            ("DAT_WTS", format!("{nchan}E")),
+            ("DAT_OFFS", format!("{}E", nchan * npol)),
+            ("DAT_SCL", format!("{}E", nchan * npol)),
+            ("DATA", format!("{repeat}{ty}")),
+        ],
+        &[
+            ("NBITS", Value::Int(nbits as i64)),
+            ("NSBLK", Value::Int(nsblk as i64)),
+            ("NPOL", Value::Int(npol as i64)),
+            ("NCHAN", Value::Int(nchan as i64)),
+            ("TBIN", Value::Float(6.4e-5)),
+        ],
+    )
+}
+
+#[test]
+fn search_mode_all_bit_depths() {
+    for nbits in [1usize, 2, 4, 8, 16, 32] {
+        let mut p = search(nbits);
+        let dim = (3, 8, 2, 4);
+        let max = if nbits >= 8 { 255 } else { (1 << nbits) - 1 };
+        let data = match nbits {
+            16 => SearchData::I16(Array4::from_shape_fn(dim, |(a, b, c, d)| {
+                (a * 1000 + b * 100 + c * 10 + d) as i16 - 500
+            })),
+            32 => SearchData::F32(Array4::from_shape_fn(dim, |(a, b, c, d)| {
+                (a + b + c + d) as f32 * 0.5
+            })),
+            _ => SearchData::U8(Array4::from_shape_fn(dim, |(a, b, c, d)| {
+                ((a * 7 + b * 5 + c * 3 + d) % (max + 1)) as u8
+            })),
+        };
+        p.set_search_data(&data).unwrap();
+        let bytes = p.to_bytes().unwrap();
+        assert_eq!(bytes.len() % 2880, 0);
+        let back = PsrFits::from_bytes(&bytes).unwrap();
+        assert_eq!(back.search_data().unwrap(), data, "nbits = {nbits}");
+        assert_eq!(back.to_bytes().unwrap(), bytes, "nbits = {nbits}");
+        assert!(back.is_search());
+        assert_eq!(back.nbits().unwrap(), nbits);
+    }
+}
+
+#[test]
+fn search_mode_bit_order() {
+    // PSRFITS puts the first sample in the most significant bits.
+    let mut p = search(4);
+    let mut d = Array4::<u8>::zeros((3, 8, 2, 4));
+    d[[0, 0, 0, 0]] = 0xA;
+    d[[0, 0, 0, 1]] = 0x3;
+    p.set_search_data(&SearchData::U8(d)).unwrap();
+    let raw = p.subint().unwrap().column_bytes("DATA").unwrap()[0][0];
+    assert_eq!(raw, 0xA3);
+}
+
+#[test]
+fn metadata_and_columns() {
+    let mut p = search(8);
+    assert_eq!(p.obs_mode().as_deref(), Some("SEARCH"));
+    assert_eq!(
+        p.start_mjd().unwrap(),
+        Mjd::new(58000, (43200.0 + 0.25) / 86400.0)
+    );
+    assert_eq!((p.nsub().unwrap(), p.nchan().unwrap()), (3, 4));
+    assert_eq!(p.tbin().unwrap(), 6.4e-5);
+    let h = p.fits.hdu_mut("SUBINT").unwrap();
+    let freqs: Vec<f64> = (0..12).map(|i| 1400.0 - (i % 4) as f64).collect();
+    h.write_col("DAT_FREQ", &freqs).unwrap();
+    h.write_col("TSUBINT", &[1.0f64, 1.0, 1.0]).unwrap();
+    assert!(matches!(
+        h.write_col("DAT_WTS", &[1.0f64; 12]),
+        Err(Error::DType { .. })
+    ));
+    assert!(matches!(
+        h.write_col("TSUBINT", &[1.0f64; 2]),
+        Err(Error::Shape(_))
+    ));
+    let f = p.dat_freq().unwrap();
+    assert_eq!(f.dim(), (3, 4));
+    assert_eq!(f[[2, 3]], 1397.0);
+    assert_eq!(p.tsubint().unwrap().sum(), 3.0);
+    assert_eq!(p.dat_scl().unwrap().dim(), (3, 8));
+    // History and other cards survive.
+    let bytes = p.to_bytes().unwrap();
+    let back = PsrFits::from_bytes(&bytes).unwrap();
+    assert!(back.primary().cards.iter().any(|c| c.key() == "HISTORY"));
+}
+
+#[test]
+fn fold_mode() {
+    let (nsub, npol, nchan, nbin) = (2, 1, 3, 16);
+    let mut p = build(
+        "PSR",
+        nsub,
+        &[
+            ("DAT_OFFS", format!("{}E", nchan * npol)),
+            ("DAT_SCL", format!("{}E", nchan * npol)),
+            ("DATA", format!("{}I", nbin * nchan * npol)),
+        ],
+        &[
+            ("NBIN", Value::Int(nbin as i64)),
+            ("NPOL", Value::Int(npol as i64)),
+            ("NCHAN", Value::Int(nchan as i64)),
+            ("NBITS", Value::Int(1)),
+        ],
+    );
+    let data = Array4::from_shape_fn((nsub, npol, nchan, nbin), |(s, _, c, b)| {
+        (s * 100 + c * 20 + b) as i16
+    });
+    p.set_fold_data(&data).unwrap();
+    let h = p.fits.hdu_mut("SUBINT").unwrap();
+    h.write_col("DAT_SCL", &[2.0f32; 6]).unwrap();
+    h.write_col("DAT_OFFS", &[0.5f32, 1.0, 1.5, 0.5, 1.0, 1.5])
+        .unwrap();
+    let back = PsrFits::from_bytes(&p.to_bytes().unwrap()).unwrap();
+    assert_eq!(back.fold_data().unwrap(), data);
+    let s = back.fold_scaled().unwrap();
+    assert_eq!(s[[1, 0, 2, 5]], (100 + 40 + 5) as f32 * 2.0 + 1.5);
+    assert!(!back.is_search());
+    assert!(matches!(
+        p.set_fold_data(&Array4::zeros((1, 1, 1, 1))),
+        Err(Error::Shape(_))
+    ));
+}
+
+#[test]
+fn errors() {
+    assert!(matches!(
+        PsrFits::from_bytes(b"not a fits file"),
+        Err(Error::BadMagic(_))
+    ));
+    let bytes = search(8).to_bytes().unwrap();
+    assert!(PsrFits::from_bytes(&bytes[..bytes.len() - 2880]).is_err());
+    let mut p = search(8);
+    p.fits.hdus[1].data.pop();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("x.fits");
+    assert!(matches!(p.write(&out), Err(Error::Shape(_))));
+    assert!(!out.exists());
+    let p = search(2);
+    assert!(matches!(
+        p.clone()
+            .set_search_data(&SearchData::F32(Array4::zeros((3, 8, 2, 4)))),
+        Err(Error::DType { .. })
+    ));
+}
+
+/// Byte-exact round-trip of a real FITS file, if one is given in
+/// `PRIWO_FITS_SAMPLE` (any FITS file, PSRFITS or not).
+#[test]
+fn real_file_round_trip() {
+    let Some(path) = std::env::var_os("PRIWO_FITS_SAMPLE") else {
+        eprintln!("PRIWO_FITS_SAMPLE not set; skipping");
+        return;
+    };
+    let raw = std::fs::read(path).unwrap();
+    let f = FitsFile::from_bytes(&raw).unwrap();
+    assert_eq!(f.to_bytes().unwrap(), raw);
+    for h in f.hdus.iter().filter(|h| h.is_bintable()) {
+        for c in h.columns().unwrap() {
+            assert_eq!(h.column_bytes(&c.name).unwrap().len(), h.nrows());
+        }
+    }
+}

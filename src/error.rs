@@ -60,11 +60,6 @@ pub enum Error {
     /// A valid feature of the format that priwo does not support yet.
     #[error("unsupported: {0}")]
     Unsupported(String),
-
-    /// An error from cfitsio.
-    #[cfg(feature = "psrfits")]
-    #[error("FITS error: {0}")]
-    Fits(#[from] fitsio::errors::Error),
 }
 
 impl Error {

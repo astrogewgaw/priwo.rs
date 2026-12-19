@@ -11,15 +11,10 @@ description = "I/O for common pulsar/FRB data formats, in Rust."
 keywords = ["pulsar", "astronomy", "sigproc", "presto", "tempo"]
 categories = ["science", "parser-implementations"]
 
-[features]
-default = []
-psrfits = ["dep:fitsio"]
-
 [dependencies]
 ndarray = "0.17"
 num-complex = "0.4"
 thiserror = "2"
-fitsio = { version = "0.21", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

@@ -8,7 +8,8 @@
 //! - [`sigproc`]: SIGPROC filterbank (`.fil`) and time series (`.tim`).
 //! - [`presto`]: PRESTO `.inf`, `.dat`, `.fft`, `.pfd` and `.bestprof`.
 //! - [`timing`]: TEMPO/TEMPO2 par files, TOAs, polycos and residuals.
-//! - `psrfits` (feature `psrfits`): PSRFITS search- and fold-mode files.
+//! - [`psrfits`]: PSRFITS search- and fold-mode files, on a minimal pure-Rust
+//!   [`fits`] reader and writer.
 
 #![warn(missing_docs)]
 
@@ -18,9 +19,11 @@ mod text;
 pub mod array;
 pub mod bits;
 pub mod error;
+pub mod fits;
 pub mod io;
 pub mod mjd;
 pub mod presto;
+pub mod psrfits;
 pub mod sigproc;
 pub mod timing;
 
