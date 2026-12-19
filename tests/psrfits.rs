@@ -298,3 +298,54 @@ fn real_parkes_search_mode() {
     q.set_search_data(&SearchData::U8(d)).unwrap();
     assert_eq!(q.to_bytes().unwrap(), raw);
 }
+
+/// A real fold-mode file written by PSRCHIVE (see tests/data/README.md). The
+/// expected values were computed independently with cfitsio.
+#[test]
+fn real_fold_mode_profile() {
+    let raw = std::fs::read(local_data("B1855+09.L-wide.PUPPI.11y.x.sum.sm")).unwrap();
+    let p = PsrFits::from_bytes(&raw).unwrap();
+    assert_eq!(p.to_bytes().unwrap(), raw);
+
+    assert!(!p.is_search());
+    assert_eq!(p.obs_mode().as_deref(), Some("PSR"));
+    assert_eq!(p.primary().str("SRC_NAME").as_deref(), Some("B1855+09"));
+    assert_eq!(p.primary().str("BACKEND").as_deref(), Some("PUPPI"));
+    assert!(p.fits.hdu("HISTORY").is_some() && p.fits.hdu("POLYCO").is_some());
+    assert_eq!(p.start_mjd().unwrap().day, 56374);
+    assert_eq!(
+        (
+            p.nsub().unwrap(),
+            p.npol().unwrap(),
+            p.nchan().unwrap(),
+            p.nbin().unwrap()
+        ),
+        (1, 1, 1, 2048)
+    );
+    assert_eq!(p.dat_freq().unwrap()[[0, 0]], 1470.7490234375);
+
+    let d = p.fold_data().unwrap();
+    let sum: i64 = d.iter().map(|&v| i64::from(v)).sum();
+    let weighted: i64 = d
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| i64::from(v) * (i as i64 % 97))
+        .sum();
+    assert_eq!((sum, weighted), (-25_603_953, -1_226_527_844));
+    assert_eq!(
+        (d.iter().min(), d.iter().max()),
+        (Some(&-16383), Some(&16383))
+    );
+
+    let s = p.fold_scaled().unwrap();
+    let total: f64 = s.iter().map(|&v| f64::from(v)).sum();
+    assert!((total - 252_994.604759).abs() < 1e-3);
+    let (peak, &value) = s.indexed_iter().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
+    assert_eq!(peak, (0, 0, 0, 2025));
+    assert!((value - 125.29791).abs() < 1e-4);
+
+    // Writing the profile back reproduces the file.
+    let mut q = p.clone();
+    q.set_fold_data(&d).unwrap();
+    assert_eq!(q.to_bytes().unwrap(), raw);
+}
