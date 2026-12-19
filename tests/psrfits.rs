@@ -1,3 +1,6 @@
+mod common;
+
+use common::local_data;
 use ndarray::Array4;
 use priwo::fits::{Card, FitsFile, Hdu, Header, Value};
 use priwo::psrfits::{PsrFits, SearchData};
@@ -248,4 +251,50 @@ fn real_file_round_trip() {
             assert_eq!(h.column_bytes(&c.name).unwrap().len(), h.nrows());
         }
     }
+}
+
+/// A real Parkes observation (see tests/data/README.md). The expected sums
+/// were computed independently with cfitsio, unpacking the 4-bit samples
+/// most-significant-bits first.
+#[test]
+fn real_parkes_search_mode() {
+    let raw = std::fs::read(local_data("parkes_4bit.sf")).unwrap();
+    let p = PsrFits::from_bytes(&raw).unwrap();
+    assert_eq!(p.to_bytes().unwrap(), raw);
+
+    let names: Vec<_> = p.fits.hdus.iter().map(|h| h.name()).collect();
+    assert_eq!(names, [None, Some("HISTORY".into()), Some("SUBINT".into())]);
+    assert!(p.is_search());
+    assert_eq!(p.start_mjd().unwrap().day, 58543);
+    assert_eq!(p.primary().str("TELESCOP").as_deref(), Some("Parkes"));
+    assert_eq!(
+        (
+            p.nsub().unwrap(),
+            p.nsblk().unwrap(),
+            p.npol().unwrap(),
+            p.nchan().unwrap()
+        ),
+        (2, 2048, 4, 416)
+    );
+    assert_eq!((p.nbits().unwrap(), p.tbin().unwrap()), (4, 0.000512));
+    let f = p.dat_freq().unwrap();
+    assert_eq!((f[[0, 0]], f[[0, 415]]), (4028.0, 708.0));
+
+    let SearchData::U8(d) = p.search_data().unwrap() else {
+        panic!("4-bit data should unpack to u8")
+    };
+    assert_eq!(d.len(), 6_815_744);
+    let sum: u64 = d.iter().map(|&v| u64::from(v)).sum();
+    let weighted: u64 = d
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| u64::from(v) * (i as u64 % 97))
+        .sum();
+    assert_eq!((sum, weighted), (51_109_454, 2_453_079_961));
+    assert_eq!(d.iter().max(), Some(&15));
+
+    // Writing the samples back reproduces the file.
+    let mut q = p.clone();
+    q.set_search_data(&SearchData::U8(d)).unwrap();
+    assert_eq!(q.to_bytes().unwrap(), raw);
 }

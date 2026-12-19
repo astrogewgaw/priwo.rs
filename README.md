@@ -94,6 +94,8 @@ cargo clippy --all-targets -- -D warnings
 The integration tests read their files from the Python priwo repository's
 `tests/data`. By default they look for a checkout next to this one
 (`../../py/priwo/tests/data`); set `PRIWO_TEST_DATA` to use another location.
+Files the Python priwo lacks, such as a real Parkes PSRFITS observation, are
+in this repository's `tests/data` (see its README for their sources).
 Set `PRIWO_FITS_SAMPLE` to any FITS file to also check a byte-exact FITS
 round-trip of it.
 
