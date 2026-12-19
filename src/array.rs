@@ -129,10 +129,12 @@ macro_rules! dyn_array {
     };
 }
 
+#[rustfmt::skip]
 dyn_array!(
     /// A 1-D array with any of the element types in [`DType`].
     DynArray1, Array1, usize
 );
+#[rustfmt::skip]
 dyn_array!(
     /// A 2-D array with any of the element types in [`DType`].
     DynArray2, Array2, (usize, usize)

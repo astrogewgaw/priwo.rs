@@ -1,0 +1,64 @@
+name: Release
+
+# Publish the crate to crates.io when a GitHub release is published.
+#
+# The release's tag must match the version in Cargo.toml: `v0.1.0` or `0.1.0`
+# for version 0.1.0.
+#
+# Authentication, in order of preference:
+# - Trusted publishing (no stored secret): configure it on crates.io under the
+#   crate's Settings → Trusted Publishing, for this repository and the
+#   workflow `release.yml` with environment `crates-io`. It only works once
+#   the crate exists on crates.io.
+# - An API token in the `CARGO_REGISTRY_TOKEN` repository secret, with the
+#   publish-new and publish-update scopes. Needed for the very first release;
+#   while it is set, it is used instead of trusted publishing.
+
+on:
+  release:
+    types: [published]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      HAS_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: astrogewgaw/priwo
+          path: priwo-py
+          sparse-checkout: tests/data
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Check that the tag matches the crate version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$version" ]; then
+            echo "::error::Release tag $GITHUB_REF_NAME does not match Cargo.toml version $version."
+            exit 1
+          fi
+
+      - name: Test
+        run: cargo test
+        env:
+          PRIWO_TEST_DATA: ${{ github.workspace }}/priwo-py/tests/data
+
+      - name: Authenticate with crates.io (trusted publishing)
+        id: auth
+        if: env.HAS_TOKEN != 'true'
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        run: cargo publish
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}

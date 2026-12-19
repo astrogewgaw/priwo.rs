@@ -5,11 +5,11 @@ edition = "2024"
 license = "MIT"
 readme = "README.md"
 authors = ["Ujjwal Panda <ujjwalpanda97@gmail.com>"]
-homepage = "https://github.com/astrogewgaw/priwo.rs"
 repository = "https://github.com/astrogewgaw/priwo.rs"
 description = "I/O for common pulsar/FRB data formats, in Rust."
 keywords = ["pulsar", "astronomy", "sigproc", "presto", "tempo"]
 categories = ["science", "parser-implementations"]
+exclude = ["/.github", "/tests/data"]
 
 [dependencies]
 ndarray = "0.17"
