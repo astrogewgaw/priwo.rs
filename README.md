@@ -2,7 +2,7 @@
 <div align="center">
 <img
     alt="priwo: I/O for common pulsar data formats."
-    src=https://raw.githubusercontent.com/astrogewgaw/logos/main/priwo/priwo.svg
+    src=https://raw.githubusercontent.com/astrogewgaw/logos/main/priwo/priwo.png
 />
 </div>
 <br/>
