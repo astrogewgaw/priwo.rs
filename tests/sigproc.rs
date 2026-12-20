@@ -137,14 +137,22 @@ fn rejected_writes_leave_no_file() {
 }
 
 #[test]
-fn unsupported_and_missing() {
+fn multiple_ifs_and_missing() {
+    // The same samples read as two IFs: half as many samples, twice the rows.
     let mut fil = Filterbank::read(data("test.fil")).unwrap();
+    let (nchans, nsamples) = (fil.nchans(), fil.nsamples());
     fil.header.nifs = Some(2);
+    fil.header.nchans = Some(nchans as i32 / 2);
     let raw = fil.header.to_bytes().unwrap();
-    assert!(matches!(
-        Filterbank::from_bytes(&raw),
-        Err(Error::Unsupported(_))
-    ));
+    let body = &fs::read(data("test.fil")).unwrap()[Filterbank::read(data("test.fil"))
+        .unwrap()
+        .header
+        .to_bytes()
+        .unwrap()
+        .len()..];
+    let two = Filterbank::from_bytes(&[raw.as_slice(), body].concat()).unwrap();
+    assert_eq!((two.nchans(), two.nsamples()), (nchans, nsamples));
+    assert_eq!(two.to_bytes().unwrap(), [raw.as_slice(), body].concat());
     fil.header.nchans = None;
     fil.header.nifs = None;
     assert!(matches!(fil.to_bytes(), Err(Error::Missing(_))));

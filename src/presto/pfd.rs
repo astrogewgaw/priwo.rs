@@ -82,6 +82,17 @@ pub struct Orbit {
     pub wd: f64,
 }
 
+/// RA and DEC of a file without a position (an older `.pfd` file).
+pub const UNKNOWN: &str = "Unknown";
+
+/// Whether `bytes` can be a PRESTO position string: digits, `:`, `.`, `-`
+/// and NUL only (as PRESTO's `read_prepfoldinfo` checks).
+fn is_position(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_digit() || matches!(b, b':' | b'.' | b'-' | 0))
+}
+
 /// A fixed 16-byte, NUL-padded string, remembering its original bytes.
 #[derive(Debug, Clone, PartialEq, Default)]
 struct Fixed16 {
@@ -103,6 +114,9 @@ impl Fixed16 {
         let b = s.as_bytes();
         if b.len() > 16 {
             return Err(Error::value(what, "longer than 16 bytes"));
+        }
+        if !is_position(b) {
+            return Err(Error::value(what, "must be digits, `:`, `.` and `-` only"));
         }
         let mut raw = [0u8; 16];
         raw[..b.len()].copy_from_slice(b);
@@ -133,9 +147,12 @@ pub struct Pfd {
     pub telescope: String,
     /// The PGPLOT device.
     pub pgdev: String,
-    /// J2000 right ascension, `hh:mm:ss.ssss` (at most 16 bytes).
+    /// J2000 right ascension, `hh:mm:ss.ssss` (at most 16 bytes); [`UNKNOWN`]
+    /// for an older file without a position.
     pub ra: String,
-    /// J2000 declination, `dd:mm:ss.ssss` (at most 16 bytes).
+    /// J2000 declination, `dd:mm:ss.ssss` (at most 16 bytes); [`UNKNOWN`] for
+    /// an older file without a position. With both `ra` and `dec` set to
+    /// [`UNKNOWN`], the file is written in the older layout.
     pub dec: String,
     /// Sampling time (s).
     pub dt: f64,
@@ -214,15 +231,22 @@ impl Pfd {
         let candname = r.lpstr("candnm")?;
         let telescope = r.lpstr("telescope")?;
         let pgdev = r.lpstr("pgdev")?;
-        let raw_ra = Fixed16 {
-            raw: r.take(16, "rastr")?.try_into().expect("16 bytes"),
-        };
-        let raw_dec = Fixed16 {
-            raw: r.take(16, "decstr")?.try_into().expect("16 bytes"),
+        // Older files have no RA/DEC strings: there, these 16 bytes are
+        // already dt and startT.
+        let first: [u8; 16] = r.take(16, "rastr")?.try_into().expect("16 bytes");
+        let has_position = is_position(&first);
+        let (raw_ra, raw_dec, dt, start_t) = if has_position {
+            let dec: [u8; 16] = r.take(16, "decstr")?.try_into().expect("16 bytes");
+            let dt = r.get("dt")?;
+            let start_t = r.get("startT")?;
+            (Fixed16 { raw: first }, Fixed16 { raw: dec }, dt, start_t)
+        } else {
+            let mut b = ByteReader::new(&first, endian);
+            let dt = b.get("dt")?;
+            let start_t = b.get("startT")?;
+            (Fixed16::default(), Fixed16::default(), dt, start_t)
         };
         let mut dbl = |what: &str| -> Result<f64> { r.get(what) };
-        let dt = dbl("dt")?;
-        let start_t = dbl("startT")?;
         let end_t = dbl("endT")?;
         let tepoch = dbl("tepoch")?;
         let bepoch = dbl("bepoch")?;
@@ -281,8 +305,16 @@ impl Pfd {
             candname,
             telescope,
             pgdev,
-            ra: raw_ra.text()?,
-            dec: raw_dec.text()?,
+            ra: if has_position {
+                raw_ra.text()?
+            } else {
+                UNKNOWN.into()
+            },
+            dec: if has_position {
+                raw_dec.text()?
+            } else {
+                UNKNOWN.into()
+            },
             dt,
             start_t,
             end_t,
@@ -322,8 +354,16 @@ impl Pfd {
                 (npart, nsub, 7)
             )));
         }
-        let ra = self.raw_ra.encode(&self.ra, "ra")?;
-        let dec = self.raw_dec.encode(&self.dec, "dec")?;
+        // With no position, the file is written in the older layout.
+        let has_position = !(self.ra == UNKNOWN && self.dec == UNKNOWN);
+        let (ra, dec) = if has_position {
+            (
+                self.raw_ra.encode(&self.ra, "ra")?,
+                self.raw_dec.encode(&self.dec, "dec")?,
+            )
+        } else {
+            ([0u8; 16], [0u8; 16])
+        };
         let int =
             |n: usize, what: &str| i32::try_from(n).map_err(|_| Error::value(what, "too large"));
         let mut w = ByteWriter::new(self.endian);
@@ -351,8 +391,10 @@ impl Pfd {
         w.lpstr(&self.candname, "candname")?;
         w.lpstr(&self.telescope, "telescope")?;
         w.lpstr(&self.pgdev, "pgdev")?;
-        w.bytes(&ra);
-        w.bytes(&dec);
+        if has_position {
+            w.bytes(&ra);
+            w.bytes(&dec);
+        }
         for v in [
             self.dt,
             self.start_t,

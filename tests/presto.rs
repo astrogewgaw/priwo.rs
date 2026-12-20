@@ -192,3 +192,23 @@ fn crlf_text_files_round_trip() {
     assert_eq!(bp.to_text(), crlf);
     assert_eq!(bp.get("Candidate"), Some("PSR_1646-2142"));
 }
+
+#[test]
+fn pfd_without_position() {
+    // Older .pfd files have no RA/DEC strings: written and read back in that
+    // layout when ra and dec are UNKNOWN.
+    let mut pfd = Pfd::read(data("test.pfd")).unwrap();
+    pfd.ra = priwo::presto::UNKNOWN.into();
+    pfd.dec = priwo::presto::UNKNOWN.into();
+    let old = pfd.to_bytes().unwrap();
+    assert_eq!(old.len(), fs::read(data("test.pfd")).unwrap().len() - 32);
+    let back = Pfd::from_bytes(&old).unwrap();
+    assert_eq!(back.ra, "Unknown");
+    assert_eq!(back.dt, pfd.dt);
+    assert_eq!(back.profs, pfd.profs);
+    assert_eq!(back.to_bytes().unwrap(), old);
+
+    let mut bad = Pfd::read(data("test.pfd")).unwrap();
+    bad.ra = "12h34m".into();
+    assert!(matches!(bad.to_bytes(), Err(Error::Value { .. })));
+}

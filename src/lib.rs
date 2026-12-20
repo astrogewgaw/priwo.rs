@@ -10,6 +10,8 @@
 //! - [`timing`]: TEMPO/TEMPO2 par files, TOAs, polycos and residuals.
 //! - [`psrfits`]: PSRFITS search- and fold-mode files, on a minimal pure-Rust
 //!   [`fits`] reader and writer.
+//! - [`gmrt`]: GMRT raw data and its headers (read only).
+//! - [`spotlight`]: SPOTLIGHT beam headers (read only).
 
 #![warn(missing_docs)]
 
@@ -20,11 +22,14 @@ pub mod array;
 pub mod bits;
 pub mod error;
 pub mod fits;
+pub mod gmrt;
 pub mod io;
 pub mod mjd;
 pub mod presto;
 pub mod psrfits;
+pub mod record;
 pub mod sigproc;
+pub mod spotlight;
 pub mod timing;
 
 pub use array::{DType, DynArray1, DynArray2};

@@ -35,6 +35,9 @@ pulsar data from the following data formats:
 - [**`TEMPO`**][tempo] timing residuals (`resid2.tmp`) files,
 - [**`PSRFITS`**][psrfits] search-mode and fold-mode files.
 
+It can also read raw data and headers from the [**GMRT**][gmrt], and beam
+headers from [**`SPOTLIGHT`**][spotlight].
+
 `priwo`'s API is deliberately _low-level_: each format is a single, plain Rust
 type, with the same four functions to read it from a path or from bytes, and to
 write it back out. There are no processing or analysis routines. This allows
@@ -123,6 +126,8 @@ if let SearchData::U8(data) = fits.search_data()? {
 | `presto` | `*.inf`, `*.dat`, `*.fft`, `*.pfd`, `*.bestprof` | `Inf`, `Dat`, `Fft`, `Pfd`, `Bestprof` |
 | `timing` | `*.par`, `*.tim`, polycos, `resid2.tmp` | `ParFile`, `TimFile`, `Polycos`, `Residuals` |
 | `psrfits` | PSRFITS search and fold mode | `PsrFits` |
+| `gmrt` | GMRT raw data, `.hdr` and `.ahdr` headers (read only) | `GmrtRaw`, `Record` |
+| `spotlight` | SPOTLIGHT beam headers (read only) | `Record` |
 | `fits` | FITS headers, HDUs and binary tables | `FitsFile` |
 
 <h2>Developing</h2>
@@ -132,7 +137,9 @@ cargo test
 cargo clippy --all-targets -- -D warnings
 ```
 
-Most of the test files live in the Python `priwo`'s [`tests/data`][priwo-data].
+Most of the test files live in the Python `priwo`'s [`tests/data`][priwo-data],
+along with the expected values (`tests/data/expected`) that the Python, C++ and
+Rust `priwo` all check (`tests/conformance.rs`).
 By default the tests look for a checkout of it next to this one
 (`../../py/priwo/tests/data`); set `PRIWO_TEST_DATA` to use another location.
 Files the Python `priwo` lacks, such as real search-mode and fold-mode PSRFITS
@@ -173,3 +180,5 @@ byte-exact round-trip of it.
 [license-badge]: https://img.shields.io/github/license/astrogewgaw/priwo.rs?style=for-the-badge
 [gitmoji-badge]: https://img.shields.io/badge/gitmoji-%20😜%20😍-FFDD67.svg?style=for-the-badge
 [tests-badge]: https://img.shields.io/github/actions/workflow/status/astrogewgaw/priwo.rs/ci.yml?branch=main&label=tests&style=for-the-badge
+[gmrt]: https://www.gmrt.ncra.tifr.res.in
+[spotlight]: https://spotlight.ncra.tifr.res.in

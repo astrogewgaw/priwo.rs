@@ -9,5 +9,5 @@ mod series;
 
 pub use bestprof::{Bestprof, Entry};
 pub use inf::{ARTIFICIAL, Band, Inf};
-pub use pfd::{Orbit, Pfd, Position};
+pub use pfd::{Orbit, Pfd, Position, UNKNOWN};
 pub use series::{Dat, Fft};

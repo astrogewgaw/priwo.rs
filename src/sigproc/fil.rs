@@ -18,7 +18,9 @@ use crate::io::write_file;
 pub struct Filterbank {
     /// The header.
     pub header: SigprocHeader,
-    /// The data, with shape `(nchans, nsamples)`.
+    /// The data, with shape `(nchans, nsamples)`. With more than one IF, the
+    /// rows are `nifs * nchans`: all channels of IF 0, then of IF 1, and so
+    /// on (row `if * nchans + channel`).
     pub data: DynArray2,
 }
 
@@ -27,13 +29,12 @@ fn nchans(h: &SigprocHeader) -> Result<usize> {
     if n <= 0 {
         return Err(Error::value("nchans", format!("{n} is not positive")));
     }
-    if h.nifs.unwrap_or(1) != 1 {
-        return Err(Error::Unsupported(format!(
-            "filterbanks with nifs = {}",
-            h.nifs.unwrap_or(1)
-        )));
+    let nifs = h.nifs.unwrap_or(1);
+    if nifs <= 0 {
+        return Err(Error::value("nifs", format!("{nifs} is not positive")));
     }
-    Ok(n as usize)
+    // The file stores, for each sample, every channel of each IF in turn.
+    Ok(n as usize * nifs as usize)
 }
 
 impl Filterbank {
@@ -107,7 +108,8 @@ impl Filterbank {
         write_file(path.as_ref(), &self.to_bytes()?)
     }
 
-    /// Number of channels.
+    /// Number of rows of the data: the number of channels, times the number
+    /// of IFs.
     pub fn nchans(&self) -> usize {
         self.data.dim().0
     }
