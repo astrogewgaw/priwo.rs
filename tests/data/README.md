@@ -1,7 +1,16 @@
 # Test data
 
 Most test files come from the Python priwo repository (see
-`tests/common/mod.rs`). This directory holds the files it does not have.
+`tests/common/mod.rs`). This directory holds the files it does not have: the
+PSRFITS files, which only the Rust and Julia priwo read.
+
+`expected/<file>.json` holds the values every implementation must read from
+each of them, in the same schema as the Python priwo's
+`tests/data/expected` (see its `tests/README.md`). `tests/conformance.rs`
+checks them, along with a byte-identical round-trip, and so does the Julia
+`PSRFITSFiles.jl`. To regenerate them after a deliberate change, run
+`PRIWO_WRITE_EXPECTED=1 cargo test --test conformance psrfits`, and review the
+diff.
 
 ## `parkes_4bit.sf`
 

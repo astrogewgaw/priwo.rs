@@ -1,0 +1,106 @@
+{
+  "file": "B1855+09.L-wide.PUPPI.11y.x.sum.sm",
+  "format": "psrfits.fold",
+  "roundtrip": "bytes",
+  "values": {
+    "dat_freq": {
+      "dtype": "float64",
+      "first": [
+        1470.7490234375
+      ],
+      "sha256": "8ddee7a262d3636d12ae887ec9ab12c9ae1b94672bfbb3fb7db51f3813f0fcd7",
+      "shape": [
+        1,
+        1
+      ]
+    },
+    "dat_offs": {
+      "dtype": "float64",
+      "first": [
+        124.29661560058594
+      ],
+      "sha256": "6ee4bc71e7495a922082004c9ccc3acd961c7c69584c8844b8f61eb839f2f906",
+      "shape": [
+        1,
+        1
+      ]
+    },
+    "dat_scl": {
+      "dtype": "float64",
+      "first": [
+        0.00006111804395914078
+      ],
+      "sha256": "4dee96cdf81a880ed656ddb15700cc1e8691a6574a4a471b04b0926a32b1cd63",
+      "shape": [
+        1,
+        1
+      ]
+    },
+    "dat_wts": {
+      "dtype": "float64",
+      "first": [
+        1866386.125
+      ],
+      "sha256": "eb5a6c41d5f8958b7181e9cdadac7307d6be154e0578463cfda9d83b8ef81a6a",
+      "shape": [
+        1,
+        1
+      ]
+    },
+    "data": {
+      "dtype": "int16",
+      "first": [
+        13735,
+        13548,
+        13357,
+        13162
+      ],
+      "sha256": "c14a5cb08571a85de19bd347b125e32db07777b9ed0b5c50059ee69592b216ab",
+      "shape": [
+        1,
+        1,
+        1,
+        2048
+      ]
+    },
+    "hdus": [
+      null,
+      "HISTORY",
+      "PSRPARAM",
+      "POLYCO",
+      "SUBINT"
+    ],
+    "nbin": 2048,
+    "nbits": 1,
+    "nchan": 1,
+    "npol": 1,
+    "nsub": 1,
+    "obs_mode": "PSR",
+    "offs_sub": {
+      "dtype": "float64",
+      "first": [
+        1795.978688677733
+      ],
+      "sha256": "680468d239561427bac9d36ca0135534ad6365a1d37c9b42e7a74440f43dd0d4",
+      "shape": [
+        1
+      ]
+    },
+    "src_name": "B1855+09",
+    "stt_imjd": 56374,
+    "stt_offs": 0.999999999894953,
+    "stt_smjd": 37802.0,
+    "tbin": 6.4e-7,
+    "telescope": "Arecibo",
+    "tsubint": {
+      "dtype": "float64",
+      "first": [
+        3607.824
+      ],
+      "sha256": "ffd724ddc719dece130c24535eeb92d324c17e3983d2c7091c13b0c8c3f26b76",
+      "shape": [
+        1
+      ]
+    }
+  }
+}

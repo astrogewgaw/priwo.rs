@@ -553,3 +553,91 @@ fn every_file_matches_its_expected_values() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// The PSRFITS files, which only the Rust and Julia priwo read, live in this
+/// repository's `tests/data`, with their expected values in
+/// `tests/data/expected`. Set `PRIWO_WRITE_EXPECTED=1` to write those
+/// instead of checking them (then review the diff).
+fn psrfits_record(p: &priwo::psrfits::PsrFits) -> Value {
+    use priwo::psrfits::SearchData;
+    let h = p.primary();
+    let hdus: Vec<Value> = p.fits.hdus.iter().map(|x| json!(x.name())).collect();
+    let (nsub, npol, nchan) = (p.nsub().unwrap(), p.npol().unwrap(), p.nchan().unwrap());
+    let mut v = json!({
+        "hdus": hdus,
+        "obs_mode": p.obs_mode(),
+        "telescope": h.str("TELESCOP"),
+        "src_name": h.str("SRC_NAME"),
+        "stt_imjd": h.int("STT_IMJD"),
+        "stt_smjd": h.float("STT_SMJD"),
+        "stt_offs": h.float("STT_OFFS"),
+        "nsub": nsub, "npol": npol, "nchan": nchan,
+        "nbits": p.nbits().ok(),
+        "tbin": p.tbin().ok(),
+        "tsubint": array("float64", &p.tsubint().unwrap()),
+        "offs_sub": array("float64", &p.offs_sub().unwrap()),
+        "dat_freq": array("float64", &p.dat_freq().unwrap()),
+        "dat_wts": array("float64", &p.dat_wts().unwrap()),
+        "dat_offs": array("float64", &p.dat_offs().unwrap()),
+        "dat_scl": array("float64", &p.dat_scl().unwrap()),
+    });
+    if p.is_search() {
+        v["nsblk"] = json!(p.nsblk().unwrap());
+        v["data"] = match p.search_data().unwrap() {
+            SearchData::U8(a) => array("uint8", &a),
+            SearchData::I16(a) => array("int16", &a),
+            SearchData::F32(a) => array("float32", &a),
+        };
+    } else {
+        v["nbin"] = json!(p.nbin().unwrap());
+        v["data"] = array("int16", &p.fold_data().unwrap());
+    }
+    v
+}
+
+#[test]
+fn psrfits_files_match_their_expected_values() {
+    use priwo::psrfits::PsrFits;
+    let dir = common::local_data("");
+    let write = std::env::var_os("PRIWO_WRITE_EXPECTED").is_some();
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
+        .map(|e| e.file_name().into_string().unwrap())
+        .filter(|n| n != "README.md")
+        .collect();
+    names.sort();
+    assert!(!names.is_empty());
+    let mut failures = Vec::new();
+    for name in &names {
+        let raw = fs::read(dir.join(name)).unwrap();
+        let p = PsrFits::from_bytes(&raw).unwrap();
+        let format = if p.is_search() {
+            "psrfits.search"
+        } else {
+            "psrfits.fold"
+        };
+        let record = json!({
+            "file": name, "format": format, "roundtrip": "bytes",
+            "values": psrfits_record(&p),
+        });
+        let path = dir.join("expected").join(format!("{name}.json"));
+        if write {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let text = serde_json::to_string_pretty(&record).unwrap() + "\n";
+            fs::write(&path, text).unwrap();
+            continue;
+        }
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|_| panic!("no expected values for {name}"));
+        let expected: Value = serde_json::from_str(&text).unwrap();
+        if let Err(e) = same(&expected, &record, name) {
+            failures.push(e);
+        }
+        if p.to_bytes().unwrap() != raw {
+            failures.push(format!("{name}: not byte-identical when written back"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

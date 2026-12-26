@@ -1,0 +1,118 @@
+{
+  "file": "parkes_4bit.sf",
+  "format": "psrfits.search",
+  "roundtrip": "bytes",
+  "values": {
+    "dat_freq": {
+      "dtype": "float64",
+      "first": [
+        4028.0,
+        4020.0,
+        4012.0,
+        4004.0
+      ],
+      "sha256": "677d20a61e8e957820d926b3eea81394f2062d196a794fab414e4758618a96ad",
+      "shape": [
+        2,
+        416
+      ]
+    },
+    "dat_offs": {
+      "dtype": "float64",
+      "first": [
+        196376.796875,
+        303118.46875,
+        362402.96875,
+        388062.8125
+      ],
+      "sha256": "492c722a031b4c9b350547fe859e5bbd698524235b3a7b85efef36cf2731592a",
+      "shape": [
+        2,
+        1664
+      ]
+    },
+    "dat_scl": {
+      "dtype": "float64",
+      "first": [
+        3331.065673828125,
+        5312.63427734375,
+        6202.39453125,
+        6526.30517578125
+      ],
+      "sha256": "4638859cf9ded623cd71e99c881bfd7ece804276fd5a00cf9f5823b7886bf76c",
+      "shape": [
+        2,
+        1664
+      ]
+    },
+    "dat_wts": {
+      "dtype": "float64",
+      "first": [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ],
+      "sha256": "9825260bf8304863cdf2eb7e4385fe08406fd8118927f492ec6d83a9d6534dfe",
+      "shape": [
+        2,
+        416
+      ]
+    },
+    "data": {
+      "dtype": "uint8",
+      "first": [
+        8,
+        8,
+        6,
+        7
+      ],
+      "sha256": "2180e6a5c54b66aa82210663b9d9b85f47237dc4f0c1e48cc27823566d897540",
+      "shape": [
+        2,
+        2048,
+        4,
+        416
+      ]
+    },
+    "hdus": [
+      null,
+      "HISTORY",
+      "SUBINT"
+    ],
+    "nbits": 4,
+    "nchan": 416,
+    "npol": 4,
+    "nsblk": 2048,
+    "nsub": 2,
+    "obs_mode": "SEARCH",
+    "offs_sub": {
+      "dtype": "float64",
+      "first": [
+        0.524288,
+        1.572864
+      ],
+      "sha256": "34f9a2c14347c67ab6ff07deb8080a7b875460ef76bbc48283639d1e68ee6f9d",
+      "shape": [
+        2
+      ]
+    },
+    "src_name": "J0534+2200",
+    "stt_imjd": 58543,
+    "stt_offs": 0.360500000000002,
+    "stt_smjd": 28543.0,
+    "tbin": 0.000512,
+    "telescope": "Parkes",
+    "tsubint": {
+      "dtype": "float64",
+      "first": [
+        1.048576,
+        1.048576
+      ],
+      "sha256": "e5854ac8fe52005fd79364b09b45df6ce0d4beefda9bf4b20928212ec6f4ea46",
+      "shape": [
+        2
+      ]
+    }
+  }
+}
