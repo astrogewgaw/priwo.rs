@@ -35,8 +35,8 @@ pulsar data from the following data formats:
 - [**`TEMPO`**][tempo] timing residuals (`resid2.tmp`) files,
 - [**`PSRFITS`**][psrfits] search-mode and fold-mode files.
 
-It can also read raw data and headers from the [**GMRT**][gmrt], and beam
-headers from [**`SPOTLIGHT`**][spotlight].
+It can also read raw data and headers from the [**GMRT**][gmrt], write GMRT ASCII
+headers, and read and write beam headers from [**`SPOTLIGHT`**][spotlight].
 
 `priwo`'s API is deliberately _low-level_: each format is a single, plain Rust
 type, with the same four functions to read it from a path or from bytes, and to
@@ -126,8 +126,8 @@ if let SearchData::U8(data) = fits.search_data()? {
 | `presto` | `*.inf`, `*.dat`, `*.fft`, `*.pfd`, `*.bestprof` | `Inf`, `Dat`, `Fft`, `Pfd`, `Bestprof` |
 | `timing` | `*.par`, `*.tim`, polycos, `resid2.tmp` | `ParFile`, `TimFile`, `Polycos`, `Residuals` |
 | `psrfits` | PSRFITS search and fold mode | `PsrFits` |
-| `gmrt` | GMRT raw data, `.hdr` and `.ahdr` headers (read only) | `GmrtRaw`, `Record` |
-| `spotlight` | SPOTLIGHT beam headers (read only) | `Record` |
+| `gmrt` | GMRT raw data, `.hdr` and `.ahdr` headers (only `.ahdr` is written) | `GmrtRaw`, `Record` |
+| `spotlight` | SPOTLIGHT beam headers | `Record` |
 | `fits` | FITS headers, HDUs and binary tables | `FitsFile` |
 
 <h2>Developing</h2>
