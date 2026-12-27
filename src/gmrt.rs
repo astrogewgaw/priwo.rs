@@ -4,7 +4,7 @@
 //! channel) and described by a header next to it: a `key : value` header
 //! (`<file>.hdr`) or a `key = value` ASCII header (`<file>.ahdr`).
 //! Frequencies are returned in MHz, and the derived fields `fl`, `fh`, `bw`
-//! and `istdatetime` are added. Writing GMRT files is not supported yet.
+//! and `istdatetime` are added. Of these, only ASCII headers can be written.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,10 @@ use ndarray::{Array2, ShapeBuilder};
 
 use crate::array::DynArray2;
 use crate::error::{Error, Result};
+use crate::io::write_file;
 use crate::record::{Record, Value};
+
+pub(crate) const HZ_PER_MHZ: f64 = 1e6;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -54,6 +57,7 @@ const HDR: &[(&str, &str, Kind)] = &[
     ("Drift Rate", "driftrates", Kind::FloatList),
 ];
 
+/// In the order in which `format_ahdr` writes them.
 const AHDR: &[(&str, &str, Kind)] = &[
     ("Header file", "fname", Kind::Str),
     ("Beam ID", "beamid", Kind::Int),
@@ -86,6 +90,7 @@ const AHDR: &[(&str, &str, Kind)] = &[
     ("IST Time", "isttime", Kind::Str),
 ];
 
+/// In the order in which `spotlight::format_header` writes them.
 pub(crate) const SPOTLIGHT: &[(&str, &str, Kind)] = &[
     ("Header file", "fname", Kind::Str),
     ("Beam ID", "beamid", Kind::Int),
@@ -99,19 +104,19 @@ pub(crate) const SPOTLIGHT: &[(&str, &str, Kind)] = &[
     ("Source DEC (Rad)", "dec", Kind::Float),
     ("Channels", "nf", Kind::Int),
     ("Bandwidth (MHz)", "bw", Kind::Float),
-    ("Channel width (Hz)", "df", Kind::Float),
     ("Frequency Ch. 0  (Hz)", "f0", Kind::Float),
+    ("Channel width (Hz)", "df", Kind::Float),
     ("Sampling time  (uSec)", "dt", Kind::Float),
-    ("Antennas pol1", "antX", Kind::StrList),
-    ("Antennas pol2", "antY", Kind::StrList),
     ("Antenna mask pol1", "maskX", Kind::Mask),
+    ("Antennas pol1", "antX", Kind::StrList),
     ("Antenna mask pol2", "maskY", Kind::Mask),
+    ("Antennas pol2", "antY", Kind::StrList),
     ("Beam mode", "beammode", Kind::Str),
     ("No. of stokes", "npol", Kind::Int),
     ("Num bits/sample", "nbits", Kind::Int),
     ("De-Disperion DM", "dm", Kind::NullableFloat),
-    ("Total No. of Beams", "nbeams", Kind::NullableInt),
     ("No. of PC Baselines", "nbaselines", Kind::NullableInt),
+    ("Total No. of Beams", "nbeams", Kind::NullableInt),
     (
         "Total No. of Beams/host",
         "nbeamsperhost",
@@ -181,7 +186,9 @@ fn convert(kind: Kind, value: &str, label: &str) -> Result<Value> {
 }
 
 /// Parses `label = value` lines (the ASCII and SPOTLIGHT headers). Lines
-/// starting with `#` or a space are returned as extras.
+/// starting with `#` or a space are returned as extras. Text keeps
+/// its trailing spaces, so that it can be written back; the date and time do
+/// not, as `istdatetime` is built from them.
 pub(crate) fn parse_equals(
     text: &str,
     table: &'static [(&'static str, &'static str, Kind)],
@@ -203,7 +210,13 @@ pub(crate) fn parse_equals(
         }
         let label = parts[0].trim();
         if let Some((name, kind)) = lookup(table, label) {
-            h.set(name, convert(kind, parts[1].trim(), label)?);
+            let keep_end = matches!(kind, Kind::Str) && !matches!(name, "istdate" | "isttime");
+            let value = if keep_end {
+                parts[1].trim_start()
+            } else {
+                parts[1].trim()
+            };
+            h.set(name, convert(kind, value, label)?);
         }
     }
     Ok((h, extras))
@@ -255,6 +268,108 @@ pub(crate) fn add_datetime(h: &mut Record) -> Result<()> {
     let clock = time.get(..time.len().saturating_sub(3)).unwrap_or("");
     h.set("istdatetime", Value::Str(format!("{date} {clock}")));
     Ok(())
+}
+
+pub(crate) fn wrong_type(key: &str) -> Error {
+    Error::value(key, "wrong type")
+}
+
+/// `key`, an integer or a real number, as a finite float.
+fn number(h: &Record, key: &str) -> Result<f64> {
+    let v = h.f64(key).ok_or_else(|| wrong_type(key))?;
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err(Error::value(key, "not finite"))
+    }
+}
+
+/// The channel width in MHz with its sign, which is negative if channel 0 is
+/// the top of the band.
+fn signed_width(h: &Record) -> Result<f64> {
+    let df = number(h, "df")?;
+    if df < 0.0 {
+        return Ok(df);
+    }
+    let f0 = number(h, "f0")?;
+    let edge = |key| h.get(key).map(|_| number(h, key)).transpose();
+    match (edge("fl")?, edge("fh")?) {
+        (Some(fl), _) if fl == f0 => Ok(df),
+        (_, Some(fh)) if fh == f0 => Ok(-df),
+        (Some(_), Some(_)) => Err(Error::value("f0", "is neither fl nor fh")),
+        _ => Ok(df),
+    }
+}
+
+/// The text of one field, which `h` holds as `value`.
+fn format_value(
+    h: &Record,
+    key: &str,
+    kind: Kind,
+    value: &Value,
+    dt_to_usec: f64,
+) -> Result<String> {
+    Ok(match (kind, value) {
+        (Kind::Str, Value::Str(s)) => s.clone(),
+        (Kind::NullableInt | Kind::NullableFloat, Value::None) => "NA".into(),
+        // SPOTLIGHT's tools write a space after this number only.
+        (Kind::NullableInt, Value::Int(v)) if key == "nbeams" => format!("{v} "),
+        (Kind::Int | Kind::NullableInt, Value::Int(v)) => v.to_string(),
+        (Kind::Float | Kind::NullableFloat, _) => {
+            let v = number(h, key)?;
+            match key {
+                "dt" => format!("{:.2}", v * dt_to_usec),
+                "pfbtaps" => v.to_string(),
+                "f0" => format!("{:.6}", v * HZ_PER_MHZ),
+                "df" => format!("{:.6}", signed_width(h)? * HZ_PER_MHZ),
+                _ => format!("{v:.6}"),
+            }
+        }
+        (Kind::Bool, Value::Bool(v)) => if *v { "ON " } else { "OFF " }.into(),
+        (Kind::StrList, Value::StrList(items)) => {
+            let mut out = String::new();
+            for item in items {
+                if item.is_empty() || item.contains(char::is_whitespace) {
+                    return Err(Error::value(key, format!("invalid antenna `{item}`")));
+                }
+                out.push_str(item);
+                out.push(' ');
+            }
+            out
+        }
+        (Kind::Mask, Value::BoolList(flags)) => {
+            if flags.is_empty() || flags.len() > 64 {
+                return Err(Error::value(key, "invalid antenna mask"));
+            }
+            let mask = flags.iter().fold(0u64, |m, f| m << 1 | u64::from(*f));
+            format!("{mask:#x}")
+        }
+        _ => return Err(wrong_type(key)),
+    })
+}
+
+pub(crate) fn require_keys(h: &Record, keys: &[&str]) -> Result<()> {
+    match keys.iter().find(|key| h.get(key).is_none()) {
+        Some(key) => Err(Error::Missing(key.to_string())),
+        None => Ok(()),
+    }
+}
+
+/// The `label = value` line of one field, which `h` holds as `value`. `f0` and
+/// `df` are in MHz in the record; `dt_to_usec` converts its `dt` to
+/// microseconds.
+pub(crate) fn format_line(
+    h: &Record,
+    (label, key, kind): (&str, &str, Kind),
+    value: &Value,
+    dt_to_usec: f64,
+) -> Result<String> {
+    let text = format_value(h, key, kind, value, dt_to_usec)?;
+    // The readers could not read such a line back.
+    if text.contains(['=', '\r', '\n']) {
+        return Err(Error::value(key, "has a `=` or a line break"));
+    }
+    Ok(format!("{label:<27}= {text}\n"))
 }
 
 fn split3(s: &str) -> Result<[String; 3]> {
@@ -319,7 +434,8 @@ pub fn parse_hdr(text: &str) -> Result<Record> {
     Ok(h)
 }
 
-/// Parse a GMRT `key = value` ASCII header (`*.ahdr`).
+/// Parse a GMRT `key = value` ASCII header (`*.ahdr`). `dt` is in seconds. Text
+/// keeps its trailing spaces, if any.
 pub fn parse_ahdr(text: &str) -> Result<Record> {
     let (mut h, _) = parse_equals(text, AHDR, "GMRT ASCII header")?;
     require(&h, "GMRT ASCII header")?;
@@ -334,7 +450,12 @@ pub fn parse_ahdr(text: &str) -> Result<Record> {
         let v = h.f64(key).ok_or_else(|| Error::value(key, "wrong type"))?;
         h.set(key, Value::Float(v * 1e-6));
     }
+    // add_band derives bw, but the file's own value need not be the same.
+    let bw = h.get("bw").cloned();
     add_band(&mut h)?;
+    if let Some(bw) = bw {
+        h.set("bw", bw);
+    }
     add_datetime(&mut h)?;
     Ok(h)
 }
@@ -349,14 +470,34 @@ pub fn read_ahdr(path: impl AsRef<Path>) -> Result<Record> {
     parse_ahdr(&fs::read_to_string(path)?)
 }
 
-/// Writing GMRT headers is not supported yet.
+/// Writing `key : value` headers is not supported yet.
 pub fn write_hdr(_header: &Record, _path: impl AsRef<Path>) -> Result<()> {
     Err(Error::Unsupported("writing GMRT headers".into()))
 }
 
-/// Writing GMRT ASCII headers is not supported yet.
-pub fn write_ahdr(_header: &Record, _path: impl AsRef<Path>) -> Result<()> {
-    Err(Error::Unsupported("writing GMRT ASCII headers".into()))
+/// Format a GMRT ASCII header.
+///
+/// The keys and units are those of [`parse_ahdr`]. `f0`, `df`, `nf`, `dt`,
+/// `nbits`, `istdate` and `isttime` are required; other fields are left out if
+/// they are absent. Channel 0 is the highest if `f0` equals `fh` or `df` is
+/// negative, else the lowest.
+pub fn format_ahdr(header: &Record) -> Result<String> {
+    require_keys(
+        header,
+        &["f0", "df", "nf", "dt", "nbits", "istdate", "isttime"],
+    )?;
+    let mut out = String::new();
+    for &field in AHDR {
+        if let Some(value) = header.get(field.1) {
+            out.push_str(&format_line(header, field, value, 1e6)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Write a GMRT ASCII header; see [`format_ahdr`].
+pub fn write_ahdr(header: &Record, path: impl AsRef<Path>) -> Result<()> {
+    write_file(path.as_ref(), format_ahdr(header)?.as_bytes())
 }
 
 /// Which header describes the raw data.

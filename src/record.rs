@@ -22,6 +22,8 @@ pub enum Value {
     FloatList(Vec<f64>),
     /// Named real numbers.
     Map(Vec<(String, f64)>),
+    /// A list of named real numbers, such as the beams of a SPOTLIGHT header.
+    MapList(Vec<Vec<(String, f64)>>),
 }
 
 /// Name–value pairs in the order they were read or set.

@@ -12,8 +12,11 @@ use std::fs;
 use std::path::Path;
 
 use ndarray::{ArrayBase, Data, Dimension};
+use priwo::gmrt::{format_ahdr, parse_ahdr};
 use priwo::presto::{Band, Bestprof, Dat, Fft, Inf, Pfd};
+use priwo::record::{Record, Value as Field};
 use priwo::sigproc::{Filterbank, SigprocHeader, TimeSeries};
+use priwo::spotlight::{format_header, parse_header};
 use priwo::timing::{ParFile, ParLine, Polycos, Residuals, TimFile, TimFormat, TimLine, Toa};
 use priwo::{DynArray1, DynArray2, Endian};
 use serde_json::{Map, Value, json};
@@ -415,6 +418,31 @@ fn residuals(r: &Residuals) -> Value {
     })
 }
 
+/// A GMRT or SPOTLIGHT header, all of its fields included.
+fn fields(h: &Record) -> Value {
+    let map = |m: &[(String, f64)]| -> Value {
+        Value::Object(m.iter().map(|(k, v)| (k.clone(), json!(v))).collect())
+    };
+    let value = |v: &Field| match v {
+        Field::None => Value::Null,
+        Field::Bool(v) => json!(v),
+        Field::Int(v) => json!(v),
+        Field::Float(v) => json!(v),
+        Field::Str(v) => json!(v),
+        Field::StrList(v) => json!(v),
+        Field::BoolList(v) => json!(v),
+        Field::FloatList(v) => json!(v),
+        Field::Map(m) => map(m),
+        Field::MapList(v) => v.iter().map(|m| map(m)).collect(),
+    };
+    Value::Object(
+        h.fields
+            .iter()
+            .map(|(k, v)| (k.clone(), value(v)))
+            .collect(),
+    )
+}
+
 /// The Rust record for a test file, and the bytes priwo writes for it.
 fn record(path: &Path, format: &str) -> (Value, Vec<u8>) {
     let raw = fs::read(path).unwrap();
@@ -477,6 +505,14 @@ fn record(path: &Path, format: &str) -> (Value, Vec<u8>) {
         "timing.residuals" => {
             let r = Residuals::from_bytes(&raw).unwrap();
             (residuals(&r), r.to_bytes().unwrap())
+        }
+        "gmrt.ahdr" => {
+            let h = parse_ahdr(std::str::from_utf8(&raw).unwrap()).unwrap();
+            (fields(&h), format_ahdr(&h).unwrap().into_bytes())
+        }
+        "spotlight.hdr" => {
+            let h = parse_header(std::str::from_utf8(&raw).unwrap()).unwrap();
+            (fields(&h), format_header(&h).unwrap().into_bytes())
         }
         other => panic!("unknown format {other}"),
     }

@@ -10,8 +10,9 @@
 //! - [`timing`]: TEMPO/TEMPO2 par files, TOAs, polycos and residuals.
 //! - [`psrfits`]: PSRFITS search- and fold-mode files, on a minimal pure-Rust
 //!   [`fits`] reader and writer.
-//! - [`gmrt`]: GMRT raw data and its headers (read only).
-//! - [`spotlight`]: SPOTLIGHT beam headers (read only).
+//! - [`gmrt`]: GMRT raw data and its headers (only ASCII headers can be
+//!   written).
+//! - [`spotlight`]: SPOTLIGHT beam headers.
 
 #![warn(missing_docs)]
 
