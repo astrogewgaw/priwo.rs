@@ -108,11 +108,20 @@ impl Bestprof {
                     .map_err(|_| Error::parse(i + 1, format!("`{val}` is not a number")))?,
             );
         }
-        Ok(Bestprof {
+        let b = Bestprof {
             header,
             profile: Array1::from(profile),
             crlf,
-        })
+        };
+        if let Some(n) = b.get("Profile Bins")
+            && first_number(n) != Some(b.nbins() as f64)
+        {
+            return Err(Error::Shape(format!(
+                "the profile has {} bins, but the header says {n}",
+                b.nbins()
+            )));
+        }
+        Ok(b)
     }
 
     /// Parse a `.bestprof` file from bytes.
@@ -127,7 +136,9 @@ impl Bestprof {
         Self::parse(&fs::read_to_string(path)?)
     }
 
-    /// Format the file as `prepfold` does.
+    /// Format the file as `prepfold` does. The caller must keep the
+    /// `Profile Bins` entry equal to the length of `profile`: this does not
+    /// check it, but [`parse`](Self::parse) does.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
         for e in &self.header {

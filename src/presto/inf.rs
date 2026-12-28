@@ -91,7 +91,7 @@ pub struct Inf {
     pub observer: String,
     /// Integer part of the epoch (MJD).
     pub mjd_i: i64,
-    /// Fractional part of the epoch (MJD).
+    /// Fractional part of the epoch (MJD), in `[0, 1)`.
     pub mjd_f: f64,
     /// Whether the data are barycentred.
     pub barycentered: bool,
@@ -307,7 +307,11 @@ impl Inf {
     /// Format the file as PRESTO's `writeinf` does.
     pub fn to_text(&self) -> Result<String> {
         let mut s = String::new();
+        let mut broken = None;
         let mut line = |label: &str, value: &str| {
+            if value.contains(['\r', '\n']) {
+                broken = Some(label.to_string());
+            }
             let _ = writeln!(s, " {label:<39}=  {value}");
         };
         let yn = if self.legacy_labels {
@@ -324,14 +328,12 @@ impl Inf {
             line("J2000 Right Ascension (hh:mm:ss.ssss)", &self.ra);
             line("J2000 Declination     (dd:mm:ss.ssss)", &self.dec);
             line("Data observed by", &self.observer);
-            // PRESTO prints mjd_f with "%.15f" and keeps the digits after the
-            // point.
-            let f = format!("{:.15}", self.mjd_f);
-            let digits = f.split_once('.').map_or("", |(_, d)| d);
-            line(
-                "Epoch of observation (MJD)",
-                &format!("{}.{digits}", self.mjd_i),
-            );
+            let mjd = Mjd {
+                day: self.mjd_i,
+                frac: self.mjd_f,
+            };
+            mjd.check("mjd_f")?;
+            line("Epoch of observation (MJD)", &mjd.format(15));
             line(
                 &format!("Barycentered?           {yn}"),
                 if self.barycentered { "1" } else { "0" },
@@ -408,6 +410,9 @@ impl Inf {
             }
         }
         line("Data analyzed by", &self.analyst);
+        if let Some(label) = broken {
+            return Err(Error::value(label, "has a line break"));
+        }
         let _ = write!(s, " {NOTES}\n    {}\n\n", self.notes);
         Ok(if self.crlf {
             s.replace('\n', "\r\n")

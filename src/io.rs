@@ -1,8 +1,10 @@
 //! Low-level binary I/O: byte order, a bounds-checked reader, a writer, and
 //! whole-file writes that never leave a partial file behind.
 
-use std::fs;
-use std::path::Path;
+use std::fs::{self, OpenOptions};
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{Error, Result};
 
@@ -183,9 +185,108 @@ impl ByteWriter {
     }
 }
 
-/// Write `bytes` to `path` in one go. Callers build and validate the whole
-/// output first, so a rejected write never creates or truncates a file.
-pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(path, bytes)?;
+/// A complete temporary file, waiting to be renamed to `target`. Removed if it
+/// is dropped before that.
+struct Staged {
+    temporary: PathBuf,
+    target: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.temporary);
+    }
+}
+
+/// Write `bytes` to a temporary file next to the file that `path` names,
+/// following symbolic links. Pipes and devices are written directly.
+fn stage(path: &Path, bytes: &[u8]) -> Result<Option<Staged>> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let mut target = path.to_path_buf();
+    // At most 40 links, as in Linux; this ends a loop of links.
+    for _ in 0..40 {
+        let Ok(link) = fs::read_link(&target) else {
+            break;
+        };
+        target = target.parent().unwrap_or(Path::new("")).join(link);
+    }
+    let old = fs::metadata(&target).ok();
+    if old.as_ref().is_some_and(|m| !m.is_file()) {
+        fs::write(&target, bytes)?;
+        return Ok(None);
+    }
+    if old.is_some() {
+        // A rename would replace even a read-only file.
+        OpenOptions::new().write(true).open(&target)?;
+    }
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let temporary = target.with_file_name(format!(".priwo-{}-{n}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)?;
+    let staged = Staged { temporary, target };
+    // Before the data, so that a private file is never readable by others.
+    if let Some(m) = old {
+        file.set_permissions(m.permissions())?;
+    }
+    file.write_all(bytes)?;
+    Ok(Some(staged))
+}
+
+/// Write files that belong together. Every file is complete on disk before the
+/// first one replaces an old file, so a failed write leaves the old files.
+pub(crate) fn write_files(files: &[(&Path, &[u8])]) -> Result<()> {
+    let staged = files
+        .iter()
+        .map(|(path, bytes)| stage(path, bytes))
+        .collect::<Result<Vec<_>>>()?;
+    for s in staged.iter().flatten() {
+        fs::rename(&s.temporary, &s.target)?;
+    }
     Ok(())
+}
+
+/// Write `bytes` to `path`, or leave the old file as it was.
+pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_files(&[(path, bytes)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_write_leaves_old_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old");
+        write_file(&old, b"old").unwrap();
+        let bad = dir.path().join("missing").join("x");
+        assert!(write_files(&[(&old, b"new"), (&bad, b"new")]).is_err());
+        assert_eq!(fs::read(&old).unwrap(), b"old");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        write_file(&old, b"new").unwrap();
+        assert_eq!(fs::read(&old).unwrap(), b"new");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_links_and_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("sub")).unwrap();
+        let target = dir.path().join("sub/target");
+        let link = dir.path().join("link");
+        symlink("sub/target", &link).unwrap();
+        // The link dangles at first.
+        write_file(&link, b"one").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
+        write_file(&link, b"two").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&target).unwrap(), b"two");
+        let mode = fs::metadata(&target).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+        write_file(Path::new("/dev/null"), b"x").unwrap();
+    }
 }

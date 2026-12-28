@@ -280,14 +280,19 @@ impl Pfd {
         let dms = Array1::from(r.get_n::<f64>(ndms, "dms")?);
         let periods = Array1::from(r.get_n::<f64>(nperiods, "periods")?);
         let pdots = Array1::from(r.get_n::<f64>(npdots, "pdots")?);
-        let nprof = npart * nsub;
+        let size = |a: usize, b: usize| {
+            a.checked_mul(b)
+                .ok_or_else(|| Error::value("rawfolds", "array size overflows"))
+        };
+        let nprof = size(npart, nsub)?;
         let profs = Array3::from_shape_vec(
             (npart, nsub, nbins),
-            r.get_n::<f64>(nprof * nbins, "rawfolds")?,
+            r.get_n::<f64>(size(nprof, nbins)?, "rawfolds")?,
         )
         .expect("size read above");
-        let stats = Array3::from_shape_vec((npart, nsub, 7), r.get_n::<f64>(nprof * 7, "stats")?)
-            .expect("size read above");
+        let stats =
+            Array3::from_shape_vec((npart, nsub, 7), r.get_n::<f64>(size(nprof, 7)?, "stats")?)
+                .expect("size read above");
         if !r.remaining().is_empty() {
             return Err(Error::Shape(format!(
                 "{} unexpected bytes after the stats",

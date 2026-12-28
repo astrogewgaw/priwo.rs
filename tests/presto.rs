@@ -159,6 +159,13 @@ fn bestprof_long_profiles_and_errors() {
     let raw = fs::read_to_string(data("test.bestprof")).unwrap();
     let mut bp = Bestprof::parse(&raw).unwrap();
     bp.profile = ndarray::Array1::linspace(0.0, 1.0, 2048);
+    // The header still says 128 bins.
+    assert!(matches!(
+        Bestprof::parse(&bp.to_text()),
+        Err(Error::Shape(_))
+    ));
+    let bins = bp.header.iter_mut().find(|e| e.key == "Profile Bins");
+    bins.unwrap().value = "2048".into();
     let back = Bestprof::parse(&bp.to_text()).unwrap();
     assert_eq!(back.nbins(), 2048);
 
@@ -211,4 +218,61 @@ fn pfd_without_position() {
     let mut bad = Pfd::read(data("test.pfd")).unwrap();
     bad.ra = "12h34m".into();
     assert!(matches!(bad.to_bytes(), Err(Error::Value { .. })));
+}
+
+#[test]
+fn inf_epoch_and_line_breaks() {
+    let good = Inf::read(data("test.inf")).unwrap();
+    for frac in [1.25, -0.25, f64::NAN] {
+        let mut inf = good.clone();
+        inf.mjd_f = frac;
+        assert!(matches!(inf.to_text(), Err(Error::Value { .. })), "{frac}");
+    }
+    // A fraction that rounds up to 1 carries into the day.
+    let mut inf = good.clone();
+    (inf.mjd_i, inf.mjd_f) = (55000, 1.0 - f64::EPSILON / 2.0);
+    let back = Inf::parse(&inf.to_text().unwrap()).unwrap();
+    assert_eq!((back.mjd_i, back.mjd_f), (55001, 0.0));
+
+    for text in ["a\nb", "a\rb"] {
+        let mut inf = good.clone();
+        inf.object = text.into();
+        assert!(matches!(inf.to_text(), Err(Error::Value { .. })));
+    }
+}
+
+#[test]
+fn pfd_huge_counts() {
+    let mut pfd = Pfd::read(data("test.pfd")).unwrap();
+    pfd.endian = Endian::Big;
+    let mut raw = pfd.to_bytes().unwrap();
+    // npart, nsub and proflen, whose product overflows 64 bits.
+    for at in [12, 16, 20] {
+        raw[at..at + 4].copy_from_slice(&(1i32 << 30).to_be_bytes());
+    }
+    assert!(matches!(Pfd::from_bytes(&raw), Err(Error::Value { .. })));
+}
+
+#[test]
+fn failed_pair_leaves_both_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("x.dat");
+    let dat = Dat::read(data("test.dat")).unwrap();
+    dat.write(&out).unwrap();
+    let inf = fs::read(dir.path().join("x.inf")).unwrap();
+
+    // The .dat file cannot be written, so the .inf file must not change.
+    let mut perms = fs::metadata(&out).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&out, perms.clone()).unwrap();
+    if fs::OpenOptions::new().write(true).open(&out).is_err() {
+        let mut other = dat.clone();
+        other.inf.object = "Other".into();
+        assert!(matches!(other.write(&out), Err(Error::Io(_))));
+        assert_eq!(fs::read(dir.path().join("x.inf")).unwrap(), inf);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    fs::set_permissions(&out, perms).unwrap();
 }

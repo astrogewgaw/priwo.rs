@@ -273,8 +273,8 @@ impl Header {
         }
     }
 
-    /// Set a keyword, replacing its card (and keeping its comment unless a
-    /// new one is given) or appending a new card.
+    /// Set a keyword, replacing its card (and keeping as much of its comment as
+    /// fits, unless a new one is given) or appending a new card.
     pub fn set(&mut self, key: &str, value: impl Into<Value>, comment: Option<&str>) -> Result<()> {
         let value = value.into();
         match self
@@ -283,8 +283,13 @@ impl Header {
             .position(|c| c.key() == key && c.has_value())
         {
             Some(i) => {
-                let old = self.cards[i].comment().map(str::to_string);
-                self.cards[i] = Card::new(key, &value, comment.or(old.as_deref()))?;
+                // What `KEY     = value / ` leaves of the card.
+                let room = CARD.saturating_sub(10 + value.format().len() + 3);
+                let old = self.cards[i]
+                    .comment()
+                    .map(|c| c[..c.len().min(room)].trim_end())
+                    .filter(|c| !c.is_empty());
+                self.cards[i] = Card::new(key, &value, comment.or(old))?;
             }
             None => self.cards.push(Card::new(key, &value, comment)?),
         }
@@ -310,7 +315,11 @@ impl Header {
         }
         let pcount = self.int("PCOUNT").unwrap_or(0);
         let gcount = self.int("GCOUNT").unwrap_or(1);
-        let size = (bitpix.abs() / 8) * gcount * (pcount + n);
+        let size = pcount
+            .checked_add(n)
+            .and_then(|v| v.checked_mul(gcount))
+            .and_then(|v| v.checked_mul(bitpix.checked_abs()? / 8))
+            .ok_or_else(|| Error::value("NAXIS", "data size overflows"))?;
         usize::try_from(size).map_err(|_| Error::value("NAXIS", "negative data size"))
     }
 }
@@ -566,18 +575,9 @@ impl Hdu {
                 values.len()
             )));
         }
-        let row = self.row_len();
-        if self.data.len() < self.nrows() * row {
-            return Err(Error::Truncated("table data".into()));
-        }
-        let mut buf = Vec::with_capacity(c.width);
-        for (r, chunk) in values.chunks(c.repeat.max(1)).enumerate() {
-            buf.clear();
-            encode_all(chunk, &mut buf, Endian::Big);
-            let at = r * row + c.offset;
-            self.data[at..at + c.width].copy_from_slice(&buf);
-        }
-        Ok(())
+        let mut buf = Vec::with_capacity(n * T::SIZE);
+        encode_all(values, &mut buf, Endian::Big);
+        self.write_col_bytes(name, &buf)
     }
 
     /// Replace the raw bytes of a column (as needed for bit-packed data).
@@ -591,6 +591,9 @@ impl Hdu {
             )));
         }
         let row = self.row_len();
+        if self.data.len() < self.nrows() * row {
+            return Err(Error::Truncated("table data".into()));
+        }
         for (r, chunk) in bytes.chunks(c.width.max(1)).enumerate() {
             let at = r * row + c.offset;
             self.data[at..at + c.width].copy_from_slice(chunk);
@@ -614,6 +617,9 @@ impl FitsFile {
         if !buf.starts_with(b"SIMPLE  =") {
             return Err(Error::BadMagic("FITS"));
         }
+        if buf.len() < BLOCK {
+            return Err(Error::Truncated("FITS header".into()));
+        }
         let mut at = 0;
         let mut hdus = Vec::new();
         while buf.len() - at >= BLOCK {
@@ -621,7 +627,7 @@ impl FitsFile {
             let header = match Header::parse(buf, &mut at) {
                 Ok(h) => h,
                 // Data after the last HDU that is not a header.
-                Err(_) if !hdus.is_empty() => {
+                Err(_) if !hdus.is_empty() && !buf[start..].starts_with(b"XTENSION") => {
                     at = start;
                     break;
                 }

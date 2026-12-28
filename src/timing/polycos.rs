@@ -10,7 +10,7 @@ use crate::cfmt;
 use crate::error::{Error, Result};
 use crate::io::write_file;
 use crate::mjd::Mjd;
-use crate::text::{LineStyle, fortran_f64, join_lines, split_lines, utf8};
+use crate::text::{LineStyle, fortran_f64, is_token, join_lines, split_lines, utf8};
 
 /// One polyco block, valid for `span` minutes around `tmid`.
 #[derive(Debug, Clone)]
@@ -172,6 +172,26 @@ impl Polyco {
         if self.coeffs.is_empty() {
             return Err(Error::value("coeffs", "a polyco block needs coefficients"));
         }
+        self.tmid.check("tmid")?;
+        let rphase = Mjd {
+            day: self.rphase_int,
+            frac: self.rphase_frac,
+        };
+        rphase.check("rphase_frac")?;
+        for (text, what) in [
+            (&self.psr, "psr"),
+            (&self.date, "date"),
+            (&self.utc, "utc"),
+            (&self.site, "site"),
+        ] {
+            if !is_token(text) {
+                return Err(Error::value(what, "is empty or has a space"));
+            }
+        }
+        // The site follows the frequency, and needs a space before it.
+        if self.site.len() > 4 {
+            return Err(Error::value("site", "is wider than 4 columns"));
+        }
         let mut l1 = format!(
             "{:<10}{:>10}{:>11}{:>20}{:21.6}",
             self.psr,
@@ -186,10 +206,9 @@ impl Polyco {
                 l1.push_str(&format!("{r:7.3}"));
             }
         }
-        let rphase = Mjd::new(self.rphase_int, self.rphase_frac).format(6);
         let mut l2 = format!(
             "{:>20}{:18.12}{:>5}{:5}{:5}{:15.3}",
-            rphase,
+            rphase.format(6),
             self.f0,
             self.site,
             self.span,
@@ -258,7 +277,8 @@ pub struct Polycos {
 }
 
 impl Polycos {
-    /// Parse a polyco file. Blank lines between blocks are skipped.
+    /// Parse a polyco file. Blank lines between blocks are skipped, and are
+    /// not written back.
     pub fn parse(text: &str) -> Result<Self> {
         let (lines, style) = split_lines(text);
         let mut blocks = Vec::new();

@@ -45,14 +45,27 @@ impl Mjd {
         self.day as f64 + self.frac
     }
 
+    /// An error if the fraction, which anyone can set, is not in `[0, 1)`.
+    pub(crate) fn check(&self, what: &str) -> Result<()> {
+        if (0.0..1.0).contains(&self.frac) {
+            Ok(())
+        } else {
+            Err(Error::value(
+                what,
+                format!("the fraction {} is not in [0, 1)", self.frac),
+            ))
+        }
+    }
+
     /// Format with exactly `decimals` digits after the decimal point,
     /// rounding the fraction (and carrying into the day if needed).
     pub fn format(&self, decimals: usize) -> String {
-        let f = format!("{:.*}", decimals, self.frac);
+        let m = Mjd::new(self.day, self.frac);
+        let f = format!("{:.*}", decimals, m.frac);
         let (day, f) = if f.starts_with('1') {
-            (self.day + 1, format!("{:.*}", decimals, 0.0))
+            (m.day + 1, format!("{:.*}", decimals, 0.0))
         } else {
-            (self.day, f)
+            (m.day, f)
         };
         // `f` is "0" or "0.ddd": drop the leading zero.
         format!("{}{}", day, &f[1..])

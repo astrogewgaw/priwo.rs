@@ -349,3 +349,65 @@ fn real_fold_mode_profile() {
     q.set_fold_data(&d).unwrap();
     assert_eq!(q.to_bytes().unwrap(), raw);
 }
+
+#[test]
+fn damaged_files_are_errors() {
+    let short = b"SIMPLE  =                    T";
+    assert!(matches!(
+        PsrFits::from_bytes(short),
+        Err(Error::Truncated(_))
+    ));
+    assert!(PsrFits::new(FitsFile::default()).is_err());
+
+    // Cut inside the SUBINT header, after its first block.
+    let raw = std::fs::read(local_data("parkes_4bit.sf")).unwrap();
+    let at = (0..raw.len())
+        .step_by(2880)
+        .rfind(|&i| raw[i..].starts_with(b"XTENSION"))
+        .unwrap();
+    assert!(matches!(
+        PsrFits::from_bytes(&raw[..at + 2880]),
+        Err(Error::Truncated(_))
+    ));
+
+    for (bitpix, naxis1, pcount) in [(64, 1i64 << 61, 0), (8, i64::MAX, 1), (i64::MIN, 1, 0)] {
+        let h = Header {
+            cards: vec![
+                card("BITPIX", bitpix),
+                card("NAXIS", 1i64),
+                card("NAXIS1", naxis1),
+                card("PCOUNT", pcount),
+            ],
+        };
+        assert!(matches!(h.data_size(), Err(Error::Value { .. })));
+    }
+
+    let mut p = search(8);
+    let h = p.fits.hdu_mut("SUBINT").unwrap();
+    let n = h.column("DATA").unwrap().width * h.nrows();
+    h.data.truncate(100);
+    assert!(matches!(
+        h.write_col_bytes("DATA", &vec![0; n]),
+        Err(Error::Truncated(_))
+    ));
+}
+
+#[test]
+fn setting_a_value_shortens_the_old_comment() {
+    let p = PsrFits::read(local_data("parkes_4bit.sf")).unwrap();
+    let text = "A name of 24 characters.";
+    for c in &p.primary().cards {
+        if !matches!(c.value(), Some(Value::Str(_))) {
+            continue;
+        }
+        let mut h = p.primary().clone();
+        h.set(c.key(), text, None).unwrap();
+        assert_eq!(h.str(c.key()).as_deref(), Some(text));
+        let kept = h.card(c.key()).unwrap().comment().unwrap_or("");
+        assert!(c.comment().unwrap_or("").starts_with(kept));
+    }
+    // A new comment, or a value, that does not fit is still an error.
+    let mut h = p.primary().clone();
+    assert!(h.set("OBSERVER", text, Some(&"x".repeat(60))).is_err());
+    assert!(h.set("OBSERVER", "x".repeat(80), None).is_err());
+}

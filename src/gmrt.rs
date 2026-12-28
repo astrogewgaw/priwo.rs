@@ -264,8 +264,11 @@ pub(crate) fn add_datetime(h: &mut Record) -> Result<()> {
         .str("isttime")
         .ok_or_else(|| Error::Missing("isttime".into()))?
         .to_string();
-    // Drop the last three characters of the time (sub-millisecond digits).
-    let clock = time.get(..time.len().saturating_sub(3)).unwrap_or("");
+    // Drop the last three digits of the seconds, if they have more than three.
+    let clock = match time.find('.') {
+        Some(dot) if time.len() - dot > 4 => time.get(..time.len() - 3).unwrap_or(""),
+        _ => &time,
+    };
     h.set("istdatetime", Value::Str(format!("{date} {clock}")));
     Ok(())
 }
@@ -380,7 +383,8 @@ fn split3(s: &str) -> Result<[String; 3]> {
     }
 }
 
-/// Finds the single ` : ` separator: a colon with whitespace on both sides.
+/// Finds the single ` : ` separator: a colon with whitespace on both sides, or
+/// after whitespace at the end of the line.
 fn colon(line: &str) -> Option<usize> {
     let b = line.as_bytes();
     let mut found = None;
@@ -392,10 +396,16 @@ fn colon(line: &str) -> Option<usize> {
             found = Some(i);
         }
     }
+    // `key :`, without a value.
+    if found.is_none() && matches!(b, [.., c, b':'] if c.is_ascii_whitespace()) {
+        return Some(b.len() - 1);
+    }
     found
 }
 
-/// Parse the `key : value` header of GMRT raw data (`*.raw.hdr`).
+/// Parse the `key : value` header of GMRT raw data (`*.raw.hdr`). `dt` is in
+/// microseconds. `isttime` holds the header's `UTC` field as it is, so
+/// `istdatetime` is in the time zone of that field.
 pub fn parse_hdr(text: &str) -> Result<Record> {
     let mut h = Record::default();
     for line in text.lines() {
@@ -435,7 +445,8 @@ pub fn parse_hdr(text: &str) -> Result<Record> {
 }
 
 /// Parse a GMRT `key = value` ASCII header (`*.ahdr`). `dt` is in seconds. Text
-/// keeps its trailing spaces, if any.
+/// keeps its trailing spaces, if any. Lines that priwo does not know are not
+/// kept, so [`format_ahdr`] does not write them.
 pub fn parse_ahdr(text: &str) -> Result<Record> {
     let (mut h, _) = parse_equals(text, AHDR, "GMRT ASCII header")?;
     require(&h, "GMRT ASCII header")?;
@@ -548,7 +559,10 @@ impl GmrtRaw {
         macro_rules! shape {
             ($t:ty, $variant:ident) => {{
                 let size = std::mem::size_of::<$t>();
-                if buf.len() % (nf * size) != 0 {
+                let row = nf
+                    .checked_mul(size)
+                    .ok_or_else(|| Error::value("nf", "too large"))?;
+                if !buf.len().is_multiple_of(row) {
                     return Err(Error::Truncated("GMRT raw data".into()));
                 }
                 // GMRT raw data is written by little-endian machines.

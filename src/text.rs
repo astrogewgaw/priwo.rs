@@ -2,7 +2,8 @@
 
 use crate::error::{Error, Result};
 
-/// How a text file ends its lines, so that a round-trip reproduces it.
+/// How a text file ends its lines, so that a round-trip reproduces it. A file
+/// that mixes both endings is written with `\r\n` only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LineStyle {
     /// Lines end in `\r\n` rather than `\n`.
@@ -68,6 +69,11 @@ pub(crate) fn cols(line: &str, a: usize, b: usize) -> &str {
         return "";
     }
     line.get(a..b).unwrap_or("")
+}
+
+/// Whether `s` is one whitespace-separated field.
+pub(crate) fn is_token(s: &str) -> bool {
+    !s.is_empty() && !s.contains(char::is_whitespace)
 }
 
 pub(crate) fn utf8(buf: &[u8], what: &str) -> Result<String> {

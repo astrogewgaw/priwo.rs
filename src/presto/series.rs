@@ -11,17 +11,16 @@ use num_complex::Complex32;
 
 use super::Inf;
 use crate::error::{Error, Result};
-use crate::io::{Endian, decode_all, encode_all, write_file};
+use crate::io::{Endian, decode_all, encode_all, write_files};
 
 fn inf_path(path: &Path) -> PathBuf {
     path.with_extension("inf")
 }
 
-/// Write `inf` and then `data`, after both have been built.
+/// Write `inf` and `data`, or neither if one of them cannot be written.
 fn write_pair(path: &Path, inf: &Inf, data: &[u8]) -> Result<()> {
     let text = inf.to_bytes()?;
-    write_file(&inf_path(path), &text)?;
-    write_file(path, data)
+    write_files(&[(&inf_path(path), &text), (path, data)])
 }
 
 /// A PRESTO time series: a `.dat` file and its `.inf` file.

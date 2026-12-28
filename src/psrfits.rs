@@ -57,6 +57,9 @@ fn usize_key(h: &Header, key: &str) -> Result<usize> {
 impl PsrFits {
     /// Wrap a FITS file, checking that it looks like PSRFITS.
     pub fn new(fits: FitsFile) -> Result<Self> {
+        if fits.hdus.is_empty() {
+            return Err(Error::BadMagic("PSRFITS"));
+        }
         let p = PsrFits { fits };
         let psrfits = p.primary().str("FITSTYPE").as_deref() == Some("PSRFITS");
         if !psrfits && p.fits.hdu("SUBINT").is_none() {

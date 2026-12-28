@@ -4,7 +4,7 @@ use std::fs;
 
 use common::data;
 use ndarray::Array1;
-use priwo::timing::{ParFile, Polycos, Residuals, TimFile, TimFormat, TimLine};
+use priwo::timing::{ParFile, Polycos, Residuals, TimFile, TimFormat, TimLine, Toa};
 use priwo::{Endian, Error, Mjd};
 
 #[test]
@@ -229,4 +229,88 @@ fn residuals_round_trip() {
     assert!(z.prefit_sec().is_none());
     let b = r.to_bytes().unwrap();
     assert!(Residuals::from_bytes(&b[..b.len() - 1]).is_err());
+}
+
+#[test]
+fn format_1_is_always_tempo2() {
+    let mut lines = vec!["a 1400.000 55000.123456789 1.0 ao".to_string()];
+    for n in 1..40 {
+        lines.push(format!(
+            " {} 1400.000 55000.123456789 1.0 ao",
+            "x".repeat(n)
+        ));
+    }
+    for line in lines {
+        let text = format!("FORMAT 1\nc a note\n{line}\n");
+        let tim = TimFile::parse(&text).unwrap();
+        assert!(matches!(tim.lines[1], TimLine::Comment(_)));
+        let t = tim.toas().next().unwrap();
+        assert_eq!(
+            (t.format, t.freq, t.site.as_str()),
+            (TimFormat::Tempo2, 1400.0, "ao"),
+            "{line}"
+        );
+        assert_eq!(tim.to_text().unwrap(), text);
+    }
+}
+
+fn first_toa(name: &str) -> Toa {
+    let tim = TimFile::read(data(name)).unwrap();
+    tim.toas().next().unwrap().clone()
+}
+
+#[test]
+fn edited_toas_keep_their_values() {
+    let tim = "FORMAT 1\na.ar 1400.12345678 55000.25 0.00012 ao\n";
+    let mut tim = TimFile::parse(tim).unwrap();
+    tim.toas_mut().next().unwrap().site = "gbt".into();
+    assert_eq!(
+        tim.to_text().unwrap(),
+        "FORMAT 1\na.ar 1400.12345678 55000.25 0.00012 gbt\n"
+    );
+    let mut t = tim.toas().next().unwrap().clone();
+    (t.freq, t.error) = (1400.0, 1.0);
+    assert_eq!(t.to_line().unwrap(), "a.ar 1400.000000 55000.25 1.000 gbt");
+
+    // Extra decimals are rounded, not cut.
+    let mut t = first_toa("toas_itoa.tim");
+    t.mjd = Mjd::new(55000, 0.12345678901239);
+    t.mjd_decimals = 15;
+    assert!(t.to_line().unwrap().contains("55000.1234567890124"));
+}
+
+#[test]
+fn unwritable_toas_are_errors() {
+    type Edit = fn(&mut Toa);
+    let cases: [(&str, Edit); 13] = [
+        ("toas_itoa.tim", |t| t.error = 1000.0),
+        ("toas_itoa.tim", |t| t.dm_offset = Some(1000.0)),
+        ("toas_itoa.tim", |t| t.freq = 1e7),
+        ("toas_parkes.tim", |t| t.error = 100_000.0),
+        ("toas_parkes.tim", |t| t.phase_offset = Some(100_000.0)),
+        ("toas_princeton.tim", |t| t.error = 1e6),
+        ("toas_princeton.tim", |t| t.freq = 100_000.0),
+        ("toas_princeton.tim", |t| t.error = 0.004),
+        ("toas_princeton.tim", |t| t.mjd.frac = 1.25),
+        ("toas_tempo2.tim", |t| t.name = "a b".into()),
+        ("toas_tempo2.tim", |t| t.site = "".into()),
+        ("toas_tempo2.tim", |t| t.flags[0].1 = "".into()),
+        ("toas_tempo2.tim", |t| t.flags[0].1 = "a b".into()),
+    ];
+    for (i, (name, edit)) in cases.into_iter().enumerate() {
+        let mut t = first_toa(name);
+        edit(&mut t);
+        assert!(matches!(t.to_line(), Err(Error::Value { .. })), "case {i}");
+    }
+}
+
+#[test]
+fn unwritable_polycos_are_errors() {
+    let mut pc = Polycos::read(data("test.polycos")).unwrap();
+    pc.blocks[0].site = "arecibo".into();
+    assert!(matches!(pc.to_text(), Err(Error::Value { .. })));
+    pc.blocks[0].site = "gbt".into();
+    assert!(pc.to_text().is_ok());
+    pc.blocks[0].rphase_frac = 1.5;
+    assert!(matches!(pc.to_text(), Err(Error::Value { .. })));
 }

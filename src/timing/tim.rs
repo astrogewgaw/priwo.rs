@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::error::{Error, Result};
 use crate::io::write_file;
 use crate::mjd::Mjd;
-use crate::text::{LineStyle, cols, join_lines, split_lines, utf8};
+use crate::text::{LineStyle, cols, is_token, join_lines, split_lines, utf8};
 
 /// The format of a TOA line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +136,46 @@ fn mjd(s: &str, line: usize) -> Result<(Mjd, usize)> {
     Ok((m, decimals(s)))
 }
 
+fn fit(s: &str, width: usize, what: &str) -> Result<()> {
+    if s.len() > width {
+        return Err(Error::value(
+            what,
+            format!("`{s}` is wider than {width} columns"),
+        ));
+    }
+    Ok(())
+}
+
+/// `v` in a column of a fixed-column format.
+fn column(v: f64, width: usize, decimals: usize, what: &str) -> Result<String> {
+    let s = format!("{v:width$.decimals$}");
+    fit(&s, width, what)?;
+    Ok(s)
+}
+
+/// An uncertainty in a fixed column, which must not become zero.
+fn error_column(v: f64, width: usize) -> Result<String> {
+    let s = column(v, width, 2, "uncertainty")?;
+    if v != 0.0 && s.trim().parse() == Ok(0.0) {
+        return Err(Error::value(
+            "uncertainty",
+            format!("{v} is too small for this TOA format"),
+        ));
+    }
+    Ok(s)
+}
+
+/// `v` with at least `decimals` decimals, and as many more as it takes to read
+/// back the same number.
+fn at_least(v: f64, decimals: usize) -> String {
+    let s = v.to_string();
+    if self::decimals(&s) >= decimals {
+        s
+    } else {
+        format!("{v:.decimals$}")
+    }
+}
+
 impl Toa {
     /// Parse a TOA line in a known format. `no` is the line number, for
     /// error messages.
@@ -221,17 +261,14 @@ impl Toa {
         {
             return Ok(raw.clone());
         }
-        let m = self.mjd.format(self.mjd_decimals.max(1));
-        let fit = |s: &str, width: usize, what: &str| -> Result<()> {
-            if s.len() > width {
-                Err(Error::value(
-                    what,
-                    format!("`{s}` is wider than {width} columns"),
-                ))
-            } else {
-                Ok(())
-            }
+        self.mjd.check("TOA")?;
+        // The most decimals that fit in the columns.
+        let most = match self.format {
+            TimFormat::Princeton => 14,
+            TimFormat::Parkes | TimFormat::Itoa => 13,
+            TimFormat::Tempo2 => usize::MAX,
         };
+        let m = self.mjd.format(self.mjd_decimals.clamp(1, most));
         Ok(match self.format {
             TimFormat::Princeton => {
                 fit(&self.site, 1, "site")?;
@@ -241,11 +278,15 @@ impl Toa {
                 fit(&self.name, 13, "name")?;
                 fit(&m, 20, "TOA")?;
                 let mut s = format!(
-                    "{} {:<13}{:9.3}{:>20}{:9.2}",
-                    self.site, self.name, self.freq, m, self.error
+                    "{} {:<13}{}{:>20}{}",
+                    self.site,
+                    self.name,
+                    column(self.freq, 9, 3, "frequency")?,
+                    m,
+                    error_column(self.error, 9)?
                 );
                 if let Some(dm) = self.dm_offset {
-                    s.push_str(&format!("{:15}{:10.4}", "", dm));
+                    s.push_str(&format!("{:15}{}", "", column(dm, 10, 4, "DM correction")?));
                 }
                 s
             }
@@ -256,12 +297,12 @@ impl Toa {
                 fit(ip, 7, "TOA")?;
                 let toa = format!("{ip:>7}.{fp:<13.13}");
                 format!(
-                    " {:<24}{:9.3}{}{:8.2}{:8.2}{:8}{}",
+                    " {:<24}{}{}{}{}{:8}{}",
                     self.name,
-                    self.freq,
+                    column(self.freq, 9, 3, "frequency")?,
                     toa,
-                    self.phase_offset.unwrap_or(0.0),
-                    self.error,
+                    column(self.phase_offset.unwrap_or(0.0), 8, 2, "phase offset")?,
+                    error_column(self.error, 8)?,
                     "",
                     self.site
                 )
@@ -273,24 +314,39 @@ impl Toa {
                 fit(ip, 5, "TOA")?;
                 let toa = format!("{ip:>5}.{fp:<13.13}");
                 format!(
-                    "{:<9}{}{:6.2}{:11.4}{:10.6}  {:<2}",
+                    "{:<9}{}{}{}{}  {:<2}",
                     self.name,
                     toa,
-                    self.error,
-                    self.freq,
-                    self.dm_offset.unwrap_or(0.0),
+                    error_column(self.error, 6)?,
+                    column(self.freq, 11, 4, "frequency")?,
+                    column(self.dm_offset.unwrap_or(0.0), 10, 6, "DM correction")?,
                     self.site
                 )
             }
             TimFormat::Tempo2 => {
-                if self.name.is_empty() || self.site.is_empty() {
-                    return Err(Error::value("TOA", "TEMPO2 TOAs need a name and a site"));
+                if !is_token(&self.name) || !is_token(&self.site) {
+                    return Err(Error::value(
+                        "TOA",
+                        "TEMPO2 TOAs need a name and a site, without spaces",
+                    ));
                 }
                 let mut s = format!(
-                    "{} {:.6} {} {:.3} {}",
-                    self.name, self.freq, m, self.error, self.site
+                    "{} {} {} {} {}",
+                    self.name,
+                    at_least(self.freq, 6),
+                    m,
+                    at_least(self.error, 3),
+                    self.site
                 );
-                for (k, v) in &self.flags {
+                for (i, (k, v)) in self.flags.iter().enumerate() {
+                    // Only the last flag may lack a value.
+                    let no_value = v.is_empty() && i + 1 == self.flags.len();
+                    if !is_token(k) || !(is_token(v) || no_value) {
+                        return Err(Error::value(
+                            format!("-{k}"),
+                            "flags and their values must be non-empty, without spaces",
+                        ));
+                    }
                     s.push_str(&format!(" -{k} {v}"));
                 }
                 s
@@ -325,7 +381,7 @@ impl TimFile {
         let mut lines = Vec::with_capacity(raw.len());
         for (i, l) in raw.into_iter().enumerate() {
             let no = i + 1;
-            let line = if is_princeton(l) {
+            let line = if !tempo2 && is_princeton(l) {
                 TimLine::Toa(Toa::parse(l, TimFormat::Princeton, no)?)
             } else if is_comment(l) {
                 TimLine::Comment(l.to_string())
@@ -340,7 +396,7 @@ impl TimFile {
                 TimLine::Command(l.to_string())
             } else if l.trim().is_empty() {
                 TimLine::Blank(l.to_string())
-            } else if l.starts_with(' ') && l.as_bytes().get(41) == Some(&b'.') {
+            } else if !tempo2 && l.starts_with(' ') && l.as_bytes().get(41) == Some(&b'.') {
                 TimLine::Toa(Toa::parse(l, TimFormat::Parkes, no)?)
             } else if tempo2 || l.len() > 80 {
                 TimLine::Toa(Toa::parse(l, TimFormat::Tempo2, no)?)
